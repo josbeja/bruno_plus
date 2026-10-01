@@ -3820,7 +3820,7 @@ export const cancelMigrateCollectionToYml = (collectionUid) => (dispatch) => {
   return ipcRenderer.invoke('renderer:cancel-migrate-collection-to-yml', collectionUid);
 };
 
-export const exportHtmlReport = (collectionUid) => async (dispatch, getState) => {
+export const exportHtmlReport = (collectionUid, options = {}) => async (dispatch, getState) => {
   const state = getState();
   const collection = findCollectionByUid(state.collections.collections, collectionUid);
   if (!collection || !collection.runnerResult) {
@@ -3850,6 +3850,7 @@ export const exportHtmlReport = (collectionUid) => async (dispatch, getState) =>
 
       return {
         iterationIndex: 0,
+        requestUid: item.requestUid,
         name: displayName,
         path: relativePath,
         request: {
@@ -3879,6 +3880,8 @@ export const exportHtmlReport = (collectionUid) => async (dispatch, getState) =>
   try {
     const { ipcRenderer } = window;
     const result = await ipcRenderer.invoke('renderer:export-html-report', {
+      collectionUid,
+      options,
       runnerResults: [{
         iterationIndex: 0,
         results

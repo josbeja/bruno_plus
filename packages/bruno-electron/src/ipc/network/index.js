@@ -2284,7 +2284,109 @@ const registerNetworkIpc = (mainWindow) => {
   });
 };
 
-const exportHtmlReportHandler = async (mainWindow, { runnerResults, collectionName, environmentName, runCompletionTime } = {}) => {
+const hydrateRunnerResultsFromSqlite = (runnerResults, collectionUid, options = {}) => {
+  const { truncateLargeResponses = true, maxResponseSizeKb = 1024 } = options;
+  const storedResponsesMap = new Map();
+
+  if (collectionUid) {
+    try {
+      const { getStatements } = require('../../services/sqlite');
+      const rows = getStatements().execute('get_runner_responses_for_collection', { collection_uid: collectionUid });
+      if (Array.isArray(rows)) {
+        for (const row of rows) {
+          if (row.request_uid) {
+            storedResponsesMap.set(row.request_uid, {
+              request: row.request ? safeParseJSON(row.request) : null,
+              response: row.response ? safeParseJSON(row.response) : null
+            });
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[runner-report] failed to load runner responses from sqlite:', err);
+    }
+  }
+
+  const getStoredExchange = (requestUid) => {
+    if (!requestUid) return null;
+    if (storedResponsesMap.has(requestUid)) {
+      return storedResponsesMap.get(requestUid);
+    }
+    try {
+      const { getStatements } = require('../../services/sqlite');
+      const row = getStatements().execute('get_runner_response', { request_uid: requestUid });
+      if (row) {
+        const parsed = {
+          request: row.request ? safeParseJSON(row.request) : null,
+          response: row.response ? safeParseJSON(row.response) : null
+        };
+        storedResponsesMap.set(requestUid, parsed);
+        return parsed;
+      }
+    } catch (_) {}
+    return null;
+  };
+
+  const maxBytes = (Number(maxResponseSizeKb) || 1024) * 1024;
+
+  const truncateBody = (data) => {
+    if (!truncateLargeResponses || data == null) {
+      return data;
+    }
+    const isString = typeof data === 'string';
+    const rawStr = isString ? data : typeof data === 'object' ? JSON.stringify(data, null, 2) : String(data);
+    const byteLength = Buffer.byteLength(rawStr, 'utf-8');
+
+    if (byteLength > maxBytes) {
+      const truncatedStr = rawStr.slice(0, maxBytes);
+      const originalKb = (byteLength / 1024).toFixed(1);
+      const maxKb = maxResponseSizeKb || 1024;
+      return `${truncatedStr}\n\n... [Response body truncated - showing first ${maxKb} KB of ${originalKb} KB]`;
+    }
+    return data;
+  };
+
+  const hydrateItem = (item) => {
+    if (!item) return item;
+    const stored = getStoredExchange(item.requestUid);
+    const storedReq = stored?.request;
+    const storedRes = stored?.response;
+
+    const request = {
+      method: storedReq?.method || item.request?.method || 'GET',
+      url: storedReq?.url || item.request?.url || '',
+      headers: storedReq?.headers || item.request?.headers || {},
+      data: storedReq?.data !== undefined ? storedReq.data : (item.request?.data ?? null)
+    };
+
+    const rawResponseData = storedRes?.data !== undefined ? storedRes.data : (item.response?.data ?? null);
+    const responseData = truncateBody(rawResponseData);
+
+    const response = {
+      status: storedRes?.status !== undefined ? storedRes.status : (item.response?.status ?? null),
+      statusText: storedRes?.statusText !== undefined ? storedRes.statusText : (item.response?.statusText ?? ''),
+      headers: storedRes?.headers || item.response?.headers || {},
+      data: responseData,
+      responseTime: storedRes?.responseTime ?? storedRes?.duration ?? item.response?.responseTime ?? 0
+    };
+
+    return {
+      ...item,
+      request,
+      response
+    };
+  };
+
+  return runnerResults.map((iteration) => {
+    if (!iteration || !Array.isArray(iteration.results)) return iteration;
+    return {
+      ...iteration,
+      results: iteration.results.map(hydrateItem)
+    };
+  });
+};
+
+const exportHtmlReportHandler = async (mainWindow, { runnerResults, collectionUid, collectionName, environmentName, runCompletionTime, options } = {}) => {
   const defaultFileName = `${sanitizeName(collectionName || 'collection')}-report.html`;
   const { filePath, canceled } = await dialog.showSaveDialog(mainWindow, {
     title: 'Export HTML Report',
@@ -2314,6 +2416,8 @@ const exportHtmlReportHandler = async (mainWindow, { runnerResults, collectionNa
       }];
     }
   }
+
+  formattedRunnerResults = hydrateRunnerResultsFromSqlite(formattedRunnerResults, collectionUid, options);
 
   const htmlString = generateHtmlReport({
     runnerResults: formattedRunnerResults,
@@ -2365,3 +2469,4 @@ module.exports.buildResponseBodyFromStreamChunks = buildResponseBodyFromStreamCh
 module.exports.promisifyStream = promisifyStream;
 module.exports.hasStreamHeaders = hasStreamHeaders;
 module.exports.exportHtmlReportHandler = exportHtmlReportHandler;
+module.exports.hydrateRunnerResultsFromSqlite = hydrateRunnerResultsFromSqlite;

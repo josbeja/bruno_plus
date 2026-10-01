@@ -10,5 +10,8 @@ INSERT OR REPLACE INTO runner_responses (
 -- name: get_runner_response :one
 SELECT request, response FROM runner_responses WHERE request_uid = @request_uid;
 
+-- name: get_runner_responses_for_collection :many
+SELECT request_uid, request, response FROM runner_responses WHERE collection_uid = @collection_uid;
+
 -- name: delete_runner_responses_for_collection :exec
 DELETE FROM runner_responses WHERE collection_uid = @collection_uid;

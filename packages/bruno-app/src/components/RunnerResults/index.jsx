@@ -13,6 +13,7 @@ import StyledWrapper from './StyledWrapper';
 import RunnerTags from './RunnerTags/index';
 import RunnerFilter from './RunnerFilter';
 import RunConfigurationPanel from './RunConfigurationPanel';
+import ExportReportModal from './ExportReportModal';
 import Button from 'ui/Button/index';
 
 const TOOLBAR_LEVELS = ['compact', 'tiny'];
@@ -75,6 +76,7 @@ export default function RunnerResults({ collection }) {
   const [delay, setDelay] = useState(null);
   const [activeFilter, setActiveFilter] = useState('all');
   const [selectedRequestItems, setSelectedRequestItems] = useState([]);
+  const [showExportModal, setShowExportModal] = useState(false);
   const toolbarRef = useOverflowCollapse(TOOLBAR_LEVELS);
   const isReRunningRef = useRef(false);
   // ref for the runner output body
@@ -232,7 +234,12 @@ export default function RunnerResults({ collection }) {
   };
 
   const exportReport = () => {
-    dispatch(exportHtmlReport(collection.uid));
+    setShowExportModal(true);
+  };
+
+  const handleConfirmExport = (options) => {
+    setShowExportModal(false);
+    dispatch(exportHtmlReport(collection.uid, options));
   };
 
   const totalRequestsInCollection = getTotalRequestCountInCollection(collectionCopy);
@@ -592,6 +599,13 @@ export default function RunnerResults({ collection }) {
           </div>
         )}
       </div>
+
+      {showExportModal && (
+        <ExportReportModal
+          onClose={() => setShowExportModal(false)}
+          onConfirm={handleConfirmExport}
+        />
+      )}
     </StyledWrapper>
   );
 }
