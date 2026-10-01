@@ -28,9 +28,13 @@ const electronDir = path.join(rootDir, 'packages/bruno-electron');
 
 let electronProcess = null;
 let detectedPort = null;
+let outputBuffer = '';
+
+// Helper to strip ANSI escape codes from terminal output
+const stripAnsi = (str) => str.replace(/\x1B\[[0-9;]*[a-zA-Z]/g, '');
 
 // Regex to match rsbuild's local URL output (e.g., "➜ Local:    http://localhost:3000/")
-const portRegex = /Local:\s+http:\/\/localhost:(\d+)/;
+const portRegex = /Local:\s*https?:\/\/(?:localhost|127\.0\.0\.1):(\d+)/i;
 
 console.log(`\n${colors.bright}${colors.yellow}🚀 Starting Bruno development environment...${colors.reset}\n`);
 
@@ -45,9 +49,10 @@ webProcess.stdout.on('data', (data) => {
   const output = data.toString();
   process.stdout.write(output);
 
-  // Try to detect the port from rsbuild output
+  // Try to detect the port from rsbuild output (handling ANSI sequences and chunk boundaries)
   if (!detectedPort) {
-    const match = output.match(portRegex);
+    outputBuffer += stripAnsi(output);
+    const match = outputBuffer.match(portRegex);
     if (match) {
       detectedPort = match[1];
       log.success(`Detected dev server on port ${colors.bright}${detectedPort}${colors.reset}`);

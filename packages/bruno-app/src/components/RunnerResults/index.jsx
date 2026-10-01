@@ -3,10 +3,10 @@ import path from 'utils/common/path';
 import { useDispatch } from 'react-redux';
 import useClearStoredRunnerExchanges from 'hooks/useClearStoredRunnerExchanges';
 import { get } from 'lodash';
-import { runCollectionFolder, cancelRunnerExecution, mountCollection, updateRunnerConfiguration } from 'providers/ReduxStore/slices/collections/actions';
+import { runCollectionFolder, cancelRunnerExecution, mountCollection, updateRunnerConfiguration, exportHtmlReport } from 'providers/ReduxStore/slices/collections/actions';
 import { resetCollectionRunner } from 'providers/ReduxStore/slices/collections';
 import { findItemInCollection, getTotalRequestCountInCollection, areItemsLoading, getEffectiveTagsByItemUid } from 'utils/collections';
-import { IconRefresh, IconPlayerStop, IconCircleCheck, IconCircleX, IconCircleOff, IconCheck, IconX, IconRun, IconExternalLink, IconReload } from '@tabler/icons';
+import { IconRefresh, IconPlayerStop, IconCircleCheck, IconCircleX, IconCircleOff, IconCheck, IconX, IconRun, IconExternalLink, IconReload, IconDownload } from '@tabler/icons';
 import useOverflowCollapse from 'hooks/useOverflowCollapse';
 import ResponsePane from './ResponsePane';
 import StyledWrapper from './StyledWrapper';
@@ -231,6 +231,10 @@ export default function RunnerResults({ collection }) {
     dispatch(cancelRunnerExecution(runnerInfo.cancelTokenUid));
   };
 
+  const exportReport = () => {
+    dispatch(exportHtmlReport(collection.uid));
+  };
+
   const totalRequestsInCollection = getTotalRequestCountInCollection(collectionCopy);
   const filterCounts = {
     all: items.length,
@@ -346,6 +350,19 @@ export default function RunnerResults({ collection }) {
           </div>
         ) : runnerInfo.status === 'ended' ? (
           <div className="runner-actions flex items-center gap-3 flex-shrink-0">
+            <Button
+              type="button"
+              onClick={exportReport}
+              size="sm"
+              variant="filled"
+              color="secondary"
+              icon={<IconDownload />}
+              title="Export HTML Report"
+              aria-label="Export HTML Report"
+              data-testid="runner-export-report-button"
+            >
+              Export Report
+            </Button>
             <Button
               type="button"
               onClick={runAgain}

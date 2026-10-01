@@ -1,0 +1,35 @@
+schema: spec-driven
+
+# Project context
+# This is shown to AI when creating artifacts and guiding operations.
+context: |
+  Tech Stack & Conventions:
+  - Node.js, Electron, React, Redux, Tailwind CSS, TypeScript.
+  - Monorepo using npm workspaces (bruno-app, bruno-electron, bruno-common, bruno-cli, etc.).
+
+  General Workflow Rules:
+  - Git Safety: NEVER execute `git commit` or `git push` without explicit user confirmation and approval.
+  - Process Gaps: If gaps, ambiguities, or missing prerequisites are found in any process or specification, stop and ask the user before continuing.
+  - Phased Execution: Implementation tasks must be broken down into verifiable, testable phases.
+  - Manual Tasks: Explicitly identify and document any manual tasks that the user must perform or continue (e.g., external configs, OS permissions, manual verification).
+
+# Per-artifact rules
+# Add custom rules for specific artifacts.
+rules:
+  tasks:
+    - Divide tasks into verifiable and testable phases with explicit verification criteria.
+    - Explicitly mark and separate any manual tasks that require user intervention or follow-up.
+
+# Per-operation guidance
+# Add advisory guidance for how apply and archive work should be conducted.
+operations:
+  apply:
+    guidance:
+      - NEVER run `git commit` or `git push` without explicit user approval.
+      - If gaps, discrepancies, or ambiguities are found during implementation, stop and ask the user before continuing.
+      - Verify each phase before moving to the next.
+      - Clearly report any manual actions required from the user before considering a task complete.
+  archive:
+    guidance:
+      - Confirm all manual and automated tasks are verified before archiving.
+      - Do not commit or push without explicit user consent.

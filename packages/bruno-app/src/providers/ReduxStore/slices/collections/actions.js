@@ -3819,3 +3819,82 @@ export const cancelMigrateCollectionToYml = (collectionUid) => (dispatch) => {
   dispatch(migrationCancelRequested());
   return ipcRenderer.invoke('renderer:cancel-migrate-collection-to-yml', collectionUid);
 };
+
+export const exportHtmlReport = (collectionUid) => async (dispatch, getState) => {
+  const state = getState();
+  const collection = findCollectionByUid(state.collections.collections, collectionUid);
+  if (!collection || !collection.runnerResult) {
+    toast.error('No runner results found to export');
+    return;
+  }
+
+  const items = get(collection, 'runnerResult.items', []);
+  const runnerInfo = get(collection, 'runnerResult.info', {});
+
+  const activeEnv = findEnvironmentInCollection(collection, collection.activeEnvironmentUid);
+  const environmentName = activeEnv?.name || null;
+
+  const results = items
+    .map((item) => {
+      const info = findItemInCollection(collection, item.uid);
+      const name = info?.name || item.name || 'Request';
+      let displayName = name;
+      let relativePath = item.pathname || name;
+
+      if (info && collection.pathname) {
+        const rel = path.relative(collection.pathname, info.pathname);
+        const { dir = '' } = path.parse(rel);
+        displayName = path.join(dir, name);
+        relativePath = rel;
+      }
+
+      return {
+        iterationIndex: 0,
+        name: displayName,
+        path: relativePath,
+        request: {
+          method: item.requestSent?.method || item.request?.method || 'GET',
+          url: item.requestSent?.url || item.request?.url || '',
+          headers: item.requestSent?.headers || item.request?.headers || {},
+          data: item.requestSent?.data || item.request?.data || null
+        },
+        response: {
+          status: item.responseReceived?.status || (item.status === 'skipped' ? 'skipped' : null),
+          statusText: item.responseReceived?.statusText || (item.status === 'skipped' ? 'Skipped' : ''),
+          headers: item.responseReceived?.headers || {},
+          data: item.responseReceived?.data || null,
+          responseTime: item.responseReceived?.responseTime || item.responseReceived?.duration || 0
+        },
+        status: item.status,
+        skipped: item.status === 'skipped',
+        error: item.error || null,
+        assertionResults: item.assertionResults || [],
+        testResults: item.testResults || [],
+        preRequestTestResults: item.preRequestTestResults || [],
+        postResponseTestResults: item.postResponseTestResults || [],
+        runDuration: (item.responseReceived?.duration || item.responseReceived?.responseTime || 0) / 1000
+      };
+    });
+
+  try {
+    const { ipcRenderer } = window;
+    const result = await ipcRenderer.invoke('renderer:export-html-report', {
+      runnerResults: [{
+        iterationIndex: 0,
+        results
+      }],
+      collectionName: collection.name,
+      environmentName,
+      runCompletionTime: runnerInfo.runCompletionTime || new Date().toISOString()
+    });
+
+    if (result?.success) {
+      toast.success(`Report exported successfully to ${result.filePath}`);
+    } else if (result?.cancelled) {
+      // User cancelled save dialog - do nothing as per spec
+    }
+  } catch (err) {
+    console.error('Error exporting HTML report:', err);
+    toast.error(err?.message || 'Failed to export HTML report');
+  }
+};

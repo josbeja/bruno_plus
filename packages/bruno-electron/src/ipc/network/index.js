@@ -1,13 +1,14 @@
 const https = require('https');
 const axios = require('axios');
 const path = require('path');
+const fsPromises = require('fs/promises');
 const { applyOAuth1ToRequest } = require('@usebruno/requests');
 const { buildScriptedEntry } = require('@usebruno/requests').scripting;
 const qs = require('qs');
 const decomment = require('decomment');
 const contentDispositionParser = require('content-disposition');
 const mime = require('mime-types');
-const { ipcMain } = require('electron');
+const { ipcMain, dialog } = require('electron');
 const { each, get, extend, cloneDeep, merge } = require('lodash');
 const { NtlmClient } = require('axios-ntlm');
 const { VarsRuntime, AssertRuntime, ScriptRuntime, TestRuntime, formatErrorWithContextV2, trackUnresolvedVariables, getUnresolvedVariableCollector } = require('@usebruno/js');
@@ -27,10 +28,11 @@ const interpolateVars = require('./interpolate-vars');
 const { applyCollectionVarsToCollectionRoot } = require('./apply-collection-vars');
 const { makeAxiosInstance, completeOpenHop } = require('./axios-instance');
 const { refreshExplicitHeaderNames } = require('@usebruno/common');
+const { generateHtmlReport, getRunnerSummary } = require('@usebruno/common/runner');
 const { resolveInheritedSettings } = require('../../utils/collection');
 const { cancelTokens, saveCancelToken, deleteCancelToken } = require('../../utils/cancel-token');
 const { uuid, safeStringifyJSON, safeParseJSON, parseDataFromResponse, parseDataFromRequest } = require('../../utils/common');
-const { chooseFileToSave, writeFile, getCollectionFormat, hasRequestExtension } = require('../../utils/filesystem');
+const { chooseFileToSave, writeFile, getCollectionFormat, hasRequestExtension, sanitizeName } = require('../../utils/filesystem');
 const { addCookieToJar, getDomainsWithCookies, getCookieStringForUrl } = require('../../utils/cookies');
 const { createFormData } = require('../../utils/form-data');
 const { findItemInCollectionByPathname, sortFolder, getAllRequestsInFolderRecursively, getEnvVars, getTreePathFromCollectionToItem, getEffectiveTagsByUid, mergeVars, sortByNameThenSequence } = require('../../utils/collection');
@@ -2270,6 +2272,58 @@ const registerNetworkIpc = (mainWindow) => {
       return Promise.reject(error);
     }
   });
+
+  // export html report
+  ipcMain.handle('renderer:export-html-report', async (event, args) => {
+    try {
+      return await exportHtmlReportHandler(mainWindow, args);
+    } catch (error) {
+      console.error('Failed to export HTML report:', error);
+      return Promise.reject(error);
+    }
+  });
+};
+
+const exportHtmlReportHandler = async (mainWindow, { runnerResults, collectionName, environmentName, runCompletionTime } = {}) => {
+  const defaultFileName = `${sanitizeName(collectionName || 'collection')}-report.html`;
+  const { filePath, canceled } = await dialog.showSaveDialog(mainWindow, {
+    title: 'Export HTML Report',
+    defaultPath: defaultFileName,
+    filters: [{ name: 'HTML Files', extensions: ['html'] }]
+  });
+
+  if (canceled || !filePath) {
+    return { success: false, cancelled: true };
+  }
+
+  let formattedRunnerResults = [];
+  if (Array.isArray(runnerResults) && runnerResults.length > 0) {
+    if (runnerResults[0].results && runnerResults[0].summary) {
+      formattedRunnerResults = runnerResults;
+    } else if (runnerResults[0].results) {
+      formattedRunnerResults = runnerResults.map((r, idx) => ({
+        iterationIndex: r.iterationIndex ?? idx,
+        results: r.results,
+        summary: r.summary || getRunnerSummary(r.results)
+      }));
+    } else {
+      formattedRunnerResults = [{
+        iterationIndex: 0,
+        results: runnerResults,
+        summary: getRunnerSummary(runnerResults)
+      }];
+    }
+  }
+
+  const htmlString = generateHtmlReport({
+    runnerResults: formattedRunnerResults,
+    version: 'Bruno Plus',
+    environment: environmentName || null,
+    runCompletionTime: runCompletionTime || new Date().toISOString()
+  });
+
+  await fsPromises.writeFile(filePath, htmlString, 'utf-8');
+  return { success: true, filePath };
 };
 
 /**
@@ -2310,3 +2364,4 @@ module.exports.executeRequestOnFailHandler = executeRequestOnFailHandler;
 module.exports.buildResponseBodyFromStreamChunks = buildResponseBodyFromStreamChunks;
 module.exports.promisifyStream = promisifyStream;
 module.exports.hasStreamHeaders = hasStreamHeaders;
+module.exports.exportHtmlReportHandler = exportHtmlReportHandler;
