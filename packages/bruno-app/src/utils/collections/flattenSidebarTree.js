@@ -1,8 +1,9 @@
-import { isItemAFolder, isItemARequest, isCollectionItemCollapsed } from './index';
+import { isItemAFolder, isItemARequest, isItemAFile, isCollectionItemCollapsed } from './index';
 import { collectionSlug } from './collectionSlug';
 import { sortByNameThenSequence } from 'utils/common/index';
 import {
   doesRequestMatchSearchText,
+  doesFileMatchSearchText,
   doesFolderHaveItemsMatchSearchText,
   doesCollectionHaveItemsMatchingSearchText
 } from './search';
@@ -11,6 +12,7 @@ const groupCollectionItems = (collectionItems) => {
   const folders = [];
   const apps = [];
   const requests = [];
+  const files = [];
 
   const sortBySeq = (items) => [...items].sort((a, b) => a.seq - b.seq);
 
@@ -23,13 +25,16 @@ const groupCollectionItems = (collectionItems) => {
       apps.push(item);
     } else if (isItemARequest(item)) {
       requests.push(item);
+    } else if (isItemAFile(item)) {
+      files.push(item);
     }
   }
 
   return {
     folders: sortByNameThenSequence(folders),
     apps: sortBySeq(apps),
-    requests: sortBySeq(requests)
+    requests: sortBySeq(requests),
+    files: sortBySeq(files)
   };
 };
 
@@ -59,7 +64,7 @@ const walkChildren = (
 
   let visibleChildCount = 0;
 
-  const { folders, apps, requests } = groupCollectionItems(collectionItems);
+  const { folders, apps, requests, files } = groupCollectionItems(collectionItems);
 
   for (const folder of folders) {
     if (hasSearch && !doesFolderHaveItemsMatchSearchText(folder, searchText)) {
@@ -170,6 +175,28 @@ const walkChildren = (
         });
       });
     }
+  }
+
+  for (const file of files) {
+    if (hasSearch && !doesFileMatchSearchText(file, searchText)) {
+      continue;
+    }
+
+    visibleChildCount++;
+
+    appendRow({
+      id: `${collectionUid}:${ancestorKey}:${file.uid}`,
+      kind: 'file',
+      depth,
+      collectionUid,
+      collectionPathname,
+      collectionId,
+      parentName,
+      itemUid: file.uid,
+      sortName: file.name || null
+    });
+
+    addItemToIndex(file.uid, file);
   }
 
   return visibleChildCount;
@@ -330,7 +357,7 @@ export const buildIndexes = (rows = []) => {
     }
 
     if (
-      ['folder', 'app', 'request'].includes(row.kind)
+      ['folder', 'app', 'request', 'file'].includes(row.kind)
       && row.itemUid
     ) {
       rowIndexByItemUid.set(row.itemUid, index);

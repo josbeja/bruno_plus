@@ -28,7 +28,8 @@ import {
   buildSidebarEntries,
   getVisibleSidebarUidsInOrder,
   generateTransientRequestName,
-  isPutObjectPresignedUrl
+  isPutObjectPresignedUrl,
+  isItemAFile
 } from 'utils/collections';
 import { uuid, waitForNextTick } from 'utils/common';
 import { cancelNetworkRequest, connectWS, sendGrpcRequest, sendNetworkRequest, sendWsRequest } from 'utils/network/index';
@@ -948,6 +949,21 @@ export const cloneItem = (newName, newFilename, itemUid, collectionUid) => (disp
       return;
     }
 
+    if (isItemAFile(item)) {
+      const parentFolder = findParentItemInCollection(collectionCopy, itemUid);
+      const ext = item.type;
+      const cleanName = (newFilename || newName).replace(new RegExp(`\\.${ext}$`), '');
+      const filename = `${sanitizeName(cleanName)}.${ext}`;
+      const targetDir = parentFolder ? parentFolder.pathname : collection.pathname;
+      const fullPathname = path.join(targetDir, filename);
+      const { ipcRenderer } = window;
+      ipcRenderer
+        .invoke('renderer:new-file', { pathname: fullPathname, content: item.raw || '' })
+        .then(resolve)
+        .catch(reject);
+      return;
+    }
+
     const parentItem = findParentItemInCollection(collectionCopy, itemUid);
     const filename = resolveRequestFilename(newFilename, collection.format);
     const itemToSave = refreshUidsInItem(transformRequestToSaveToFilesystem(item));
@@ -999,6 +1015,59 @@ export const cloneItem = (newName, newFilename, itemUid, collectionUid) => (disp
         })
         .catch(reject);
     }
+  });
+};
+
+export const newFile = (item) => (dispatch, getState) => {
+  const { name, type = 'js', collectionUid, itemUid } = item;
+  return new Promise((resolve, reject) => {
+    const state = getState();
+    const collection = findCollectionByUid(state.collections.collections, collectionUid);
+    if (!collection) return reject(new Error('Collection not found'));
+    const file = { uid: uuid(), type, name, raw: '' };
+    const filename = `${sanitizeName(name.trim())}.${type}`;
+    const { ipcRenderer } = window;
+    if (itemUid) {
+      const folder = findItemInCollection(collection, itemUid);
+      if (folder) {
+        file.seq = (folder.items?.filter((i) => i.type !== 'folder')?.length ?? 0) + 1;
+        ipcRenderer
+          .invoke('renderer:new-file', { pathname: path.join(folder.pathname, filename), content: file.raw })
+          .then(resolve)
+          .catch(reject);
+      } else {
+        reject(new Error('Folder not found'));
+      }
+    } else {
+      file.seq = (collection.items?.filter((i) => i.type !== 'folder')?.length ?? 0) + 1;
+      ipcRenderer
+        .invoke('renderer:new-file', { pathname: path.join(collection.pathname, filename), content: file.raw })
+        .then(resolve)
+        .catch(reject);
+    }
+  });
+};
+
+export const renameFile = (item) => (dispatch, getState) => {
+  const { newName, itemUid, collectionUid } = item;
+  return new Promise((resolve, reject) => {
+    const state = getState();
+    const collection = findCollectionByUid(state.collections.collections, collectionUid);
+    if (!collection) return reject(new Error('Collection not found'));
+    const targetItem = findItemInCollection(collection, itemUid);
+    if (!targetItem) return reject(new Error('Unable to locate item'));
+    const dir = path.dirname(targetItem.pathname);
+    const newFilename = `${sanitizeName(newName)}.${targetItem.type}`;
+    const newPath = path.join(dir, newFilename);
+    const { ipcRenderer } = window;
+    ipcRenderer
+      .invoke('renderer:rename-file', { oldPath: targetItem.pathname, newPath, newName })
+      .then(resolve)
+      .catch((err) => {
+        toast.error('Failed to rename the file');
+        console.error(err);
+        reject(new Error('Failed to rename the file'));
+      });
   });
 };
 
@@ -1056,6 +1125,16 @@ export const pasteItem = (targetCollectionUid, targetItemUid = null) => (dispatc
           const { ipcRenderer } = window;
 
           await ipcRenderer.invoke('renderer:clone-folder', copiedItem, fullPathname, targetCollection.pathname);
+        } else if (isItemAFile(copiedItem)) {
+          const newName = copyDisplayName(copiedItem.name);
+          const ext = copiedItem.type;
+          const newFilename = `${sanitizeName(newName)}.${ext}`;
+          const fullPathname = path.join(targetParentPathname, newFilename);
+          const { ipcRenderer } = window;
+          await ipcRenderer.invoke('renderer:new-file', {
+            pathname: fullPathname,
+            content: copiedItem.raw || ''
+          });
         } else {
           // Handle request pasting — display name "<source> copy"
           // electron resolves the filename uniqueness and returns the path actually used.

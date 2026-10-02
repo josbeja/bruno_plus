@@ -1,7 +1,6 @@
 const os = require('os');
 const fs = require('fs-extra');
-const util = require('util');
-const spawn = util.promisify(require('child_process').spawn);
+const { spawn } = require('child_process');
 const path = require('path');
 
 async function deleteFileIfExists(filePath) {
@@ -29,6 +28,7 @@ async function copyFolderIfExists(srcPath, destPath) {
     }
   } catch (err) {
     console.error(`Error while checking the existence of ${srcPath}: ${err}`);
+    throw err;
   }
 }
 
@@ -47,27 +47,117 @@ async function removeSourceMapFiles(directory) {
   }
 }
 
-async function execCommandWithOutput(command) {
-  return new Promise(async (resolve, reject) => {
-    const childProcess = await spawn(command, {
+function execCommandWithOutput(command) {
+  return new Promise((resolve, reject) => {
+    const childProcess = spawn(command, {
       stdio: 'inherit',
       shell: true
     });
     childProcess.on('error', (error) => {
       reject(error);
     });
-    childProcess.on('exit', (code) => {
+    childProcess.on('close', (code) => {
       if (code === 0) {
         resolve();
       } else {
-        reject(new Error(`Command exited with code ${code}.`));
+        reject(new Error(`Command "${command}" exited with code ${code}.`));
       }
     });
   });
 }
 
+async function ensureWebBuild(forceRebuild = false) {
+  const distPath = path.join('packages', 'bruno-app', 'dist');
+  const indexHtml = path.join(distPath, 'index.html');
+  const distExists = (await fs.pathExists(distPath)) && (await fs.pathExists(indexHtml));
+
+  if (!distExists || forceRebuild) {
+    console.log('packages/bruno-app/dist not found or rebuild requested. Building web frontend (npm run build:web)...');
+    await execCommandWithOutput('npm run build:web');
+    console.log('Web frontend build completed successfully.');
+  } else {
+    console.log('packages/bruno-app/dist found and ready.');
+  }
+}
+
+function parseCliArgs(args = []) {
+  const flags = [];
+  const positional = [];
+
+  for (const arg of args) {
+    if (arg.startsWith('-')) {
+      flags.push(arg);
+    } else {
+      positional.push(arg);
+    }
+  }
+
+  let osArg;
+  let targetArg;
+  const knownDistTypes = ['snap', 'deb', 'rpm'];
+
+  if (positional.length > 0) {
+    const first = positional[0].toLowerCase();
+    if (['win', 'windows', 'win32'].includes(first)) {
+      osArg = 'win';
+      if (positional[1]) {
+        targetArg = positional[1].toLowerCase();
+      }
+    } else if (['mac', 'darwin', 'macos'].includes(first)) {
+      osArg = 'mac';
+      if (positional[1]) {
+        targetArg = positional[1].toLowerCase();
+      }
+    } else if (['linux'].includes(first)) {
+      osArg = 'linux';
+      if (positional[1]) {
+        targetArg = positional[1].toLowerCase();
+      }
+    } else if (knownDistTypes.includes(first)) {
+      osArg = first;
+    } else if (['portable', 'nsis'].includes(first)) {
+      osArg = 'win';
+      targetArg = first;
+    } else {
+      osArg = first;
+    }
+  }
+
+  if (!osArg) {
+    if (os.platform() === 'win32') {
+      osArg = 'win';
+    } else if (os.platform() === 'darwin') {
+      osArg = 'mac';
+    } else {
+      osArg = 'linux';
+    }
+  }
+
+  return { osArg, targetArg, flags };
+}
+
+function buildDistCommand(osArg, targetArg, flags = []) {
+  let scriptName = `dist:${osArg}`;
+  if (targetArg) {
+    scriptName = `dist:${osArg}:${targetArg}`;
+  }
+
+  const extraFlags = flags.filter((f) => f !== '--rebuild-web').join(' ');
+  if (extraFlags) {
+    return `npm run ${scriptName} --workspace=packages/bruno-electron -- ${extraFlags}`;
+  }
+  return `npm run ${scriptName} --workspace=packages/bruno-electron`;
+}
+
 async function main() {
   try {
+    const args = process.argv.slice(2);
+    const { osArg, targetArg, flags } = parseCliArgs(args);
+    const forceRebuild = flags.includes('--rebuild-web');
+
+    // Ensure packages/bruno-app/dist exists before proceeding
+    await ensureWebBuild(forceRebuild);
+
     // Remove out directory
     await deleteFileIfExists('packages/bruno-electron/out');
 
@@ -111,22 +201,24 @@ async function main() {
     await removeSourceMapFiles('packages/bruno-electron/web');
 
     // Run npm dist command
-    console.log('Building the Electron distribution');
+    console.log(`Building the Electron distribution: target=${osArg}${targetArg ? `:${targetArg}` : ''}`);
+    const command = buildDistCommand(osArg, targetArg, flags);
+    console.log(`Executing: ${command}`);
 
-    // Determine the OS and set the appropriate argument
-    let osArg;
-    if (os.platform() === 'win32') {
-      osArg = 'win';
-    } else if (os.platform() === 'darwin') {
-      osArg = 'mac';
-    } else {
-      osArg = 'linux';
-    }
-
-    await execCommandWithOutput(`npm run dist:${osArg} --workspace=packages/bruno-electron`);
+    await execCommandWithOutput(command);
+    console.log('Electron packaging completed successfully!');
   } catch (error) {
-    console.error('An error occurred:', error);
+    console.error('An error occurred during build:', error);
+    process.exit(1);
   }
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = {
+  parseCliArgs,
+  buildDistCommand,
+  ensureWebBuild
+};

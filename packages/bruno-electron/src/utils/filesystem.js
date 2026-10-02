@@ -234,6 +234,24 @@ const mkdirUnique = async (dirname, baseName) => {
   );
 };
 
+const SUPPORTED_FILE_EXTENSIONS = ['.bru', '.yml', '.js', 'json'];
+
+const isSupportedExtension = (filename) => {
+  if (!filename || typeof filename !== 'string') return false;
+  return SUPPORTED_FILE_EXTENSIONS.some((ext) => filename.toLowerCase().endsWith(`${ext}`));
+};
+
+const hasJsExtension = (filename) => {
+  if (!filename || typeof filename !== 'string') return false;
+  return ['js'].some((ext) => filename.toLowerCase().endsWith(`.${ext}`));
+};
+
+const hasSameExtensions = (oldPath, newPath) => {
+  const oldExt = path.extname(oldPath);
+  const newExt = path.extname(newPath);
+  return oldExt === newExt;
+};
+
 const hasJsonExtension = (filename) => {
   if (!filename || typeof filename !== 'string') return false;
   return ['json'].some((ext) => filename.toLowerCase().endsWith(`.${ext}`));
@@ -699,6 +717,10 @@ const isValidDotEnvFilename = (filename) => {
   return basename === '.env' || (basename.startsWith('.env.') && /^\.env\.[a-zA-Z0-9._-]+$/.test(basename));
 };
 
+const isBrunoJsonFile = (pathname) => {
+  return path.basename(pathname) === 'bruno.json';
+};
+
 const isBrunoConfigFile = (pathname, collectionPath) => {
   const dirname = path.dirname(pathname);
   const basename = path.basename(pathname);
@@ -775,6 +797,10 @@ module.exports = {
   hasJsonExtension,
   hasBruExtension,
   hasRequestExtension,
+  SUPPORTED_FILE_EXTENSIONS,
+  isSupportedExtension,
+  hasJsExtension,
+  hasSameExtensions,
   createDirectory,
   removeDirectory,
   browseDirectory,
@@ -800,6 +826,7 @@ module.exports = {
   getCollectionFormat,
   isDotEnvFile,
   isValidDotEnvFilename,
+  isBrunoJsonFile,
   isBrunoConfigFile,
   isBruEnvironmentConfig,
   isCollectionRootBruFile,

@@ -1,4 +1,4 @@
-import { flattenItems, isItemARequest } from './index';
+import { flattenItems, isItemARequest, isItemAFile } from './index';
 import filter from 'lodash/filter';
 import find from 'lodash/find';
 
@@ -6,16 +6,20 @@ export const doesRequestMatchSearchText = (request, searchText = '') => {
   return request?.name?.toLowerCase().includes(searchText.toLowerCase());
 };
 
+export const doesFileMatchSearchText = (file, searchText = '') => {
+  return file?.name?.toLowerCase().includes(searchText.toLowerCase());
+};
+
 export const doesFolderHaveItemsMatchSearchText = (item, searchText = '') => {
   let flattenedItems = flattenItems(item.items);
-  let requestItems = filter(flattenedItems, (item) => isItemARequest(item) && !item.isTransient);
+  let matchingItems = filter(flattenedItems, (i) => (isItemARequest(i) || isItemAFile(i)) && !i.isTransient);
 
-  return find(requestItems, (request) => doesRequestMatchSearchText(request, searchText));
+  return find(matchingItems, (i) => doesRequestMatchSearchText(i, searchText));
 };
 
 export const doesCollectionHaveItemsMatchingSearchText = (collection, searchText = '') => {
   let flattenedItems = flattenItems(collection.items);
-  let requestItems = filter(flattenedItems, (item) => isItemARequest(item) && !item.isTransient);
+  let matchingItems = filter(flattenedItems, (i) => (isItemARequest(i) || isItemAFile(i)) && !i.isTransient);
 
-  return find(requestItems, (request) => doesRequestMatchSearchText(request, searchText));
+  return find(matchingItems, (i) => doesRequestMatchSearchText(i, searchText));
 };

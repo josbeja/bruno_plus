@@ -45,6 +45,8 @@ const extractBruMeta = (content) => {
 };
 
 const parseContent = (content, format, type, byteSize) => {
+  if (type === 'js') return { type: 'js', seq: 1, raw: content };
+
   if (type === 'config' || format === 'json') return JSON.parse(content);
   const options = { format };
   const isLargeBru = format === 'bru' && byteSize >= LARGE_FILE_REDACT_THRESHOLD;

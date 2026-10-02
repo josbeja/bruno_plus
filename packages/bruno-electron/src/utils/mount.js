@@ -99,6 +99,11 @@ const defaultClassify = (relativePath) => {
   }
 
   const ext = path.extname(basename).slice(1).toLowerCase();
+
+  if (ext === 'js') {
+    return { format: 'js', type: 'js' };
+  }
+
   let format;
   if (ext === 'bru') format = 'bru';
   else if (ext === 'yml' || ext === 'yaml') format = 'yml';

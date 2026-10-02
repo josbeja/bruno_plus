@@ -61,7 +61,10 @@ const {
   generateUniqueName,
   isValidDotEnvFilename,
   scanForBrunoFiles,
-  withFileLock
+  withFileLock,
+  isSupportedExtension,
+  hasSameExtensions,
+  isBrunoJsonFile
 } = require('../utils/filesystem');
 const { getCollectionConfigFile, openCollection, openCollectionsByPathname, registerScratchCollectionPath } = require('../app/collections');
 const { generateUidBasedOnHash, stringifyJson, safeStringifyJSON, safeParseJSON } = require('../utils/common');
@@ -1297,15 +1300,79 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
         deleteRequestUid(pathname);
 
         fs.unlinkSync(pathname);
-      } else if (type === 'app') {
-        // Standalone app items are single files with no per-line uid mapping.
+      } else if (type === 'app' || ['js', 'json'].includes(type)) {
+        // Standalone app items and script/data files
         if (!fs.existsSync(pathname)) {
           return Promise.reject(new Error('The file does not exist'));
         }
 
+        deleteRequestUid(pathname);
         fs.unlinkSync(pathname);
       } else {
         return Promise.reject(new Error(`Unsupported item type for delete: ${type}`));
+      }
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  });
+
+  // new file (e.g. .js script file)
+  ipcMain.handle('renderer:new-file', async (event, { pathname, content = '' }) => {
+    try {
+      const ext = path.extname(pathname);
+      const baseFilename = path.basename(pathname, ext);
+      if (!validateName(baseFilename)) {
+        throw new Error(`${path.basename(pathname)} is not a valid filename`);
+      }
+      validatePathIsInsideCollection(pathname);
+
+      const { pathname: createdPathname, filename } = await writeFileUnique(
+        path.dirname(pathname),
+        baseFilename,
+        ext,
+        content
+      );
+      return { pathname: createdPathname, filename };
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  });
+
+  // rename file (e.g. .js script file)
+  ipcMain.handle('renderer:rename-file', async (event, { oldPath, newPath }) => {
+    try {
+      validatePathIsInsideCollection(oldPath);
+      validatePathIsInsideCollection(newPath);
+
+      if (!fs.existsSync(oldPath)) {
+        throw new Error(`path: ${oldPath} does not exist`);
+      }
+
+      if (!hasSameExtensions(oldPath, newPath)) {
+        throw new Error(`path: ${oldPath} is not a valid file`);
+      }
+
+      const resolvedNewPath = getUniqueRenamePath(oldPath, newPath);
+      moveRequestUid(oldPath, resolvedNewPath);
+      fs.renameSync(oldPath, resolvedNewPath);
+      return { newPathname: resolvedNewPath };
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  });
+
+  // delete file (e.g. .js script file)
+  ipcMain.handle('renderer:delete-file', async (event, pathname, type) => {
+    try {
+      validatePathIsInsideCollection(pathname);
+      if (isSupportedExtension(pathname) && !isBrunoJsonFile(pathname) && type !== 'folder') {
+        if (!fs.existsSync(pathname)) {
+          return Promise.reject(new Error('The file does not exist'));
+        }
+        deleteRequestUid(pathname);
+        fs.unlinkSync(pathname);
+      } else {
+        return Promise.reject(new Error('Could not delete the file'));
       }
     } catch (error) {
       return Promise.reject(error);

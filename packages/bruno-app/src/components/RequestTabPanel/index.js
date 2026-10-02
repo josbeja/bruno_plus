@@ -632,7 +632,7 @@ const RequestTabPanel = () => {
     }
   };
 
-  if (collection.fileMode) {
+  if (['js', 'json'].includes(item?.type) || collection.fileMode) {
     return (
       <ScopedPersistenceProvider scope={focusedTab.uid}>
         <StyledWrapper className="flex flex-col flex-grow relative p-4 file-mode overflow-hidden">

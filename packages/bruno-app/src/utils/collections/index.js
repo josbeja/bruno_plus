@@ -913,6 +913,10 @@ export const deleteItemInCollectionByPathname = (pathname, collection) => {
   });
 };
 
+export const isItemAFile = (item) => {
+  return ['js', 'json'].includes(item?.type);
+};
+
 export const isItemARequest = (item) => {
   return item.hasOwnProperty('request') && ['http-request', 'graphql-request', 'grpc-request', 'ws-request'].includes(item.type) && !item.items;
 };
@@ -924,6 +928,9 @@ export const isItemAFolder = (item) => {
 export const getItemTypeLabel = (item) => {
   if (isItemAFolder(item)) {
     return 'Folder';
+  }
+  if (isItemAFile(item)) {
+    return 'File';
   }
   return item?.type === 'app' ? 'App' : 'Request';
 };
@@ -946,18 +953,18 @@ export const getCollectionItemCounts = (items = []) => {
 /**
  * Orders a list of collection items exactly the way the Sidebar tree renders them:
  * folders first (via `sortByNameThenSequence`), then standalone apps by `seq`, then
- * requests by `seq`. The same ordering is applied recursively to every nested folder
- * so an exported/serialized tree matches the sidebar at all depths.
+ * requests by `seq`, then files (e.g. `js`, `json`) by `seq`. The same ordering is applied
+ * recursively to every nested folder so an exported/serialized tree matches the sidebar at all depths.
  *
- * Items that are none of folder/app/request (e.g. `js` script files) are excluded,
- * mirroring the sidebar. Transient items are excluded too.
+ * Transient items are excluded.
  */
 export const sortItemsBySidebarOrder = (items = []) => {
   const folderItems = sortByNameThenSequence(filter(items, (i) => isItemAFolder(i) && !i.isTransient));
   const appItems = filter(items, (i) => i.type === 'app' && !i.isTransient).sort((a, b) => a.seq - b.seq);
   const requestItems = filter(items, (i) => isItemARequest(i) && !i.isTransient).sort((a, b) => a.seq - b.seq);
+  const fileItems = filter(items, (i) => isItemAFile(i) && !i.isTransient).sort((a, b) => a.seq - b.seq);
 
-  return [...folderItems, ...appItems, ...requestItems].map((item) =>
+  return [...folderItems, ...appItems, ...requestItems, ...fileItems].map((item) =>
     Array.isArray(item.items) ? { ...item, items: sortItemsBySidebarOrder(item.items) } : item
   );
 };

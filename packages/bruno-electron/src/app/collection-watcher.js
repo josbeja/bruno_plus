@@ -4,6 +4,7 @@ const path = require('path');
 const chokidar = require('chokidar');
 const {
   hasRequestExtension,
+  hasJsExtension,
   isWSLPath,
   normalizeAndResolvePath,
   sizeInMB,
@@ -326,6 +327,29 @@ const add = async (win, pathname, collectionUid, collectionPath, useWorkerThread
     }
   }
 
+  if (hasJsExtension(pathname)) {
+    const file = {
+      meta: {
+        collectionUid,
+        pathname,
+        name: path.basename(pathname)
+      }
+    };
+
+    try {
+      const jsContent = fs.readFileSync(pathname, 'utf8');
+      file.data = {
+        seq: 1,
+        raw: jsContent,
+        type: 'js'
+      };
+      win.webContents.send('main:collection-tree-updated', 'addFile', file);
+    } catch (err) {
+      console.error(err);
+    }
+    return;
+  }
+
   const format = getCollectionFormat(collectionPath);
   if (hasRequestExtension(pathname, format)) {
     watcher.addFileToProcessing(collectionUid, pathname);
@@ -572,6 +596,29 @@ const change = async (win, pathname, collectionUid, collectionPath) => {
     }
   }
 
+  if (hasJsExtension(pathname)) {
+    const file = {
+      meta: {
+        collectionUid,
+        pathname,
+        name: path.basename(pathname)
+      }
+    };
+
+    try {
+      const jsContent = fs.readFileSync(pathname, 'utf8');
+      file.data = {
+        seq: 1,
+        raw: jsContent,
+        type: 'js'
+      };
+      win.webContents.send('main:collection-tree-updated', 'change', file);
+    } catch (err) {
+      console.error(err);
+    }
+    return;
+  }
+
   const format = getCollectionFormat(collectionPath);
   if (hasRequestExtension(pathname, format)) {
     const file = {
@@ -629,6 +676,18 @@ const unlink = (win, pathname, collectionUid, collectionPath) => {
 
     if (isEnvironmentsFolder(pathname, collectionPath)) {
       return unlinkEnvironmentFile(win, pathname, collectionUid);
+    }
+
+    if (hasJsExtension(pathname)) {
+      const file = {
+        meta: {
+          collectionUid,
+          pathname,
+          name: path.basename(pathname)
+        }
+      };
+      win.webContents.send('main:collection-tree-updated', 'unlink', file);
+      return;
     }
 
     let format;

@@ -7,7 +7,7 @@ const {
 } = require('../../utils/mount');
 const { sizeInMB } = require('../../utils/filesystem');
 
-const REQUEST_EXT_RE = /\.(bru|yml|yaml)$/i;
+const REQUEST_EXT_RE = /\.(bru|yml|yaml|js)$/i;
 const stripExt = (basename) => basename.replace(REQUEST_EXT_RE, '');
 
 const isSeqValid = (seq) => Number.isFinite(seq) && Number.isInteger(seq) && seq > 0;
@@ -142,6 +142,25 @@ const buildRequestNode = (absolutePath, basename, entry, uidOverrides, uidFor) =
   };
 };
 
+const buildJsNode = (absolutePath, basename, entry, uidOverrides, uidFor) => {
+  const uid = uidOverrides?.get(absolutePath) || uidFor(absolutePath);
+  const data = entry.data || {};
+  return {
+    uid,
+    name: data.name || stripExt(basename),
+    type: 'js',
+    seq: data.seq,
+    raw: entry.raw ?? null,
+    size: sizeInMB(entry.raw ? Buffer.byteLength(entry.raw, 'utf8') : 0),
+    filename: basename,
+    pathname: absolutePath,
+    draft: null,
+    partial: false,
+    loading: false,
+    ...(entry.error ? { error: entry.error, partial: true } : {})
+  };
+};
+
 const buildEnvironmentNode = (collectionPath, relativePath, entry, uidFor) => {
   const basename = path.basename(relativePath);
   const absolutePath = path.join(collectionPath, relativePath);
@@ -204,7 +223,7 @@ const buildTree = (collectionPath, parserResults, options = {}) => {
   for (const { relativePath, entry } of requests) {
     const segments = path.dirname(relativePath).split(path.sep).filter((s) => s && s !== '.');
     const { cursor } = ensureFolder(collectionPath, tree.items, segments, uidFor);
-    const buildNode = buildRequestNode;
+    const buildNode = entry.data?.type === 'js' ? buildJsNode : buildRequestNode;
     cursor.push(buildNode(
       path.join(collectionPath, relativePath),
       path.basename(relativePath),

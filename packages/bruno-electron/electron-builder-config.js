@@ -107,6 +107,10 @@ const config = {
       {
         target: 'nsis',
         arch: ['x64', 'arm64']
+      },
+      {
+        target: 'portable',
+        arch: ['x64']
       }
     ],
     sign: null,
@@ -119,6 +123,10 @@ const config = {
     allowElevation: true,
     createDesktopShortcut: true,
     createStartMenuShortcut: true
+  },
+  portable: {
+    artifactName: '${name}_${version}_${arch}_portable.${ext}',
+    requestExecutionLevel: 'user'
   },
   pkg: {
     installLocation: '/Applications',

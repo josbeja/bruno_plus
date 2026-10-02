@@ -19,7 +19,8 @@ import {
   IconInfoCircle,
   IconTerminal2,
   IconAppWindow,
-  IconEyeOff
+  IconEyeOff,
+  IconFileCode
 } from '@tabler/icons';
 import { useSelector, useDispatch, useStore } from 'react-redux';
 import { addTab, focusTab, makeTabPermanent } from 'providers/ReduxStore/slices/tabs';
@@ -32,7 +33,9 @@ import { copyRequest, setFocusedSidebarPath, insertTaskIntoQueue } from 'provide
 import NewRequest from 'components/Sidebar/NewRequest';
 import NewFolder from 'components/Sidebar/NewFolder';
 import NewApp from 'components/Sidebar/NewApp';
+import NewScript from 'components/Sidebar/NewScript';
 import RenameCollectionItem from '../RenameCollectionItem';
+import RenameCollectionFile from '../RenameCollectionFile';
 import DeleteCollectionItems from '../DeleteCollectionItems';
 import IgnoreCollectionItem from '../IgnoreCollectionItem';
 import RunCollectionItem from '../RunCollectionItem';
@@ -58,7 +61,8 @@ import {
   getInitialExampleName,
   findParentItemInCollection,
   getSortedDraggedItems,
-  isCollectionItemCollapsed
+  isCollectionItemCollapsed,
+  isItemAFile
 } from 'utils/collections/index';
 import { getRevealInFolderLabel } from 'utils/common/platform';
 import CreateExampleModal from 'components/ResponseExample/CreateExampleModal';
@@ -122,6 +126,7 @@ const CollectionItemRow = ({
   const menuDropdownRef = useRef(null);
 
   const [renameItemModalOpen, setRenameItemModalOpen] = useState(false);
+  const [renameFileModalOpen, setRenameFileModalOpen] = useState(false);
   const [deleteItemModalOpen, setDeleteItemModalOpen] = useState(false);
   const [ignoreItemModalOpen, setIgnoreItemModalOpen] = useState(false);
   const [createExampleModalOpen, setCreateExampleModalOpen] = useState(false);
@@ -129,6 +134,7 @@ const CollectionItemRow = ({
   const [newRequestModalOpen, setNewRequestModalOpen] = useState(false);
   const [newFolderModalOpen, setNewFolderModalOpen] = useState(false);
   const [newAppModalOpen, setNewAppModalOpen] = useState(false);
+  const [newScriptModalOpen, setNewScriptModalOpen] = useState(false);
   const [runCollectionModalOpen, setRunCollectionModalOpen] = useState(false);
   const [itemInfoModalOpen, setItemInfoModalOpen] = useState(false);
   const examplesExpanded = !isCollectionItemCollapsed(item);
@@ -137,7 +143,7 @@ const CollectionItemRow = ({
   const itemIsCollapsed = hasSearchText ? false : isCollectionItemCollapsed(item);
   const isFolder = isItemAFolder(item);
 
-  const isCloneable = isFolder || isItemARequest(item) || item.type === 'app';
+  const isCloneable = isFolder || isItemARequest(item) || item.type === 'app' || isItemAFile(item);
 
   // Check if request has examples (only for HTTP requests)
   const hasExamples = isItemARequest(item) && item.type === 'http-request' && item.examples && item.examples.length > 0;
@@ -329,7 +335,8 @@ const CollectionItemRow = ({
     setTimeout(scrollToTheActiveTab, 50);
     const isRequest = isItemARequest(item);
     const isApp = item.type === 'app';
-    if (isRequest || isApp) {
+    const isFile = isItemAFile(item);
+    if (isRequest || isApp || isFile) {
       if (isTabForItemPresent) {
         dispatch(
           focusTab({
@@ -436,6 +443,12 @@ const CollectionItemRow = ({
           onClick: () => setNewAppModalOpen(true)
         },
         {
+          id: 'new-script',
+          leftSection: IconFileCode,
+          label: 'New JS File',
+          onClick: () => setNewScriptModalOpen(true)
+        },
+        {
           id: 'run',
           leftSection: IconPlayerPlay,
           label: 'Run',
@@ -474,7 +487,7 @@ const CollectionItemRow = ({
         id: 'rename',
         leftSection: IconEdit,
         label: 'Rename',
-        onClick: () => setRenameItemModalOpen(true)
+        onClick: () => (isItemAFile(item) ? setRenameFileModalOpen(true) : setRenameItemModalOpen(true))
       }
     );
     if (!isFolder && isItemARequest(item) && !(item.type === 'http-request' || item.type === 'graphql-request')) {
@@ -711,9 +724,12 @@ const CollectionItemRow = ({
       {renameItemModalOpen && (
         <RenameCollectionItem item={item} collectionUid={collectionUid} onClose={() => setRenameItemModalOpen(false)} />
       )}
+      {renameFileModalOpen && (
+        <RenameCollectionFile item={item} collectionUid={collectionUid} onClose={() => setRenameFileModalOpen(false)} />
+      )}
       {deleteItemModalOpen && (
         <DeleteCollectionItems
-          entries={[{ type: isItemAFolder(item) ? 'folder' : 'request', item, uid: item.uid, collectionUid }]}
+          entries={[{ type: isItemAFolder(item) ? 'folder' : isItemAFile(item) ? 'file' : 'request', item, uid: item.uid, collectionUid }]}
           onClose={() => setDeleteItemModalOpen(false)}
         />
       )}
@@ -728,6 +744,9 @@ const CollectionItemRow = ({
       )}
       {newAppModalOpen && (
         <NewApp item={item} collectionUid={collectionUid} onClose={() => setNewAppModalOpen(false)} />
+      )}
+      {newScriptModalOpen && (
+        <NewScript item={item} collectionUid={collectionUid} onClose={() => setNewScriptModalOpen(false)} />
       )}
       {runCollectionModalOpen && (
         <RunCollectionItem collectionUid={collectionUid} item={item} onClose={() => setRunCollectionModalOpen(false)} />
@@ -805,9 +824,15 @@ const CollectionItemRow = ({
 
             <div className="ml-1 flex w-full h-full items-center overflow-hidden">
               <CollectionItemIcon item={item} />
-              <span className="item-name" title={item.name}>
-                {item.name}
-              </span>
+              {['json', 'js'].includes(item?.type) ? (
+                <span className="item-name file" title={item.name}>
+                  {item.name}.{item.type}
+                </span>
+              ) : (
+                <span className="item-name" title={item.name}>
+                  {item.name}
+                </span>
+              )}
             </div>
           </div>
           {!isDragging && !isMultiSelected && (

@@ -4,7 +4,7 @@ import { useDispatch } from 'react-redux';
 import Modal from 'components/Modal';
 import { deleteItem, closeTabs, saveRequest } from 'providers/ReduxStore/slices/collections/actions';
 import { clearSidebarSelection, deleteResponseExample } from 'providers/ReduxStore/slices/collections';
-import { recursivelyGetAllItemUids, isItemAFolder, isItemARequest } from 'utils/collections/index';
+import { recursivelyGetAllItemUids, isItemAFolder, isItemARequest, isItemAFile } from 'utils/collections/index';
 import { pluralizeWord } from 'utils/common';
 
 const DeleteCollectionItems = ({ entries, onClose }) => {
@@ -18,20 +18,23 @@ const DeleteCollectionItems = ({ entries, onClose }) => {
   let requestCount = 0;
   let appCount = 0;
   let exampleCount = 0;
+  let fileCount = 0;
 
   for (const entry of entries) {
     if (entry.type === 'example') exampleCount++;
     else if (isItemAFolder(entry.item)) folderCount++;
     else if (isItemARequest(entry.item)) requestCount++;
     else if (entry.item.type === 'app') appCount++;
+    else if (isItemAFile(entry.item)) fileCount++;
   }
 
   const folderDescription = folderCount > 0 ? `${folderCount} ${pluralizeWord('folder', folderCount)}` : null;
   const requestDescription = requestCount > 0 ? `${requestCount} ${pluralizeWord('request', requestCount)}` : null;
   const appDescription = appCount > 0 ? `${appCount} ${pluralizeWord('app', appCount)}` : null;
   const exampleDescription = exampleCount > 0 ? `${exampleCount} ${pluralizeWord('example', exampleCount)}` : null;
+  const fileDescription = fileCount > 0 ? `${fileCount} ${pluralizeWord('file', fileCount)}` : null;
 
-  const types = [folderDescription, requestDescription, appDescription, exampleDescription].filter(Boolean);
+  const types = [folderDescription, requestDescription, appDescription, exampleDescription, fileDescription].filter(Boolean);
   const description = entries.length === 1 ? (
     <span className="font-medium">{entries[0].type === 'example' ? entries[0].example.name : entries[0].item.name}</span>
   ) : (
@@ -49,6 +52,8 @@ const DeleteCollectionItems = ({ entries, onClose }) => {
       return `Delete ${pluralizeWord('App', appCount)}`;
     } else if (exampleCount > 0) {
       return `Delete ${pluralizeWord('Example', exampleCount)}`;
+    } else if (fileCount > 0) {
+      return `Delete ${pluralizeWord('File', fileCount)}`;
     }
     return `Delete ${pluralizeWord('Request', requestCount)}`;
   };
