@@ -134,7 +134,7 @@ const saveZoomPreferences = async (percentage) => {
 
 // Helper function to focus and restore the main window
 const focusMainWindow = () => {
-  if (mainWindow) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
     app.focus({ steal: true });
     if (mainWindow.isMinimized()) {
       mainWindow.restore();
