@@ -1,8 +1,9 @@
 import React, { useCallback, useState, useRef, Fragment, useMemo, useEffect } from 'react';
 import get from 'lodash/get';
 import { makeTabPermanent, syncTabUid } from 'providers/ReduxStore/slices/tabs';
-import { saveRequest, saveCollectionRoot, saveFolderRoot, saveEnvironment, saveCollectionSettings, closeTabs, saveFile } from 'providers/ReduxStore/slices/collections/actions';
+import { saveRequest, saveFolderRoot, saveEnvironment, saveCollectionSettings, closeTabs, saveFile } from 'providers/ReduxStore/slices/collections/actions';
 import useKeybinding from 'hooks/useKeybinding';
+import useKeybindingDisplayText from 'hooks/useKeybindingDisplayText';
 import { deleteRequestDraft, deleteCollectionDraft, deleteFolderDraft, clearEnvironmentsDraft, addSaveTransientRequestModal } from 'providers/ReduxStore/slices/collections';
 import { clearGlobalEnvironmentDraft } from 'providers/ReduxStore/slices/global-environments';
 import { saveGlobalEnvironment } from 'providers/ReduxStore/slices/global-environments';
@@ -32,6 +33,8 @@ import MockResponseTab from 'components/MockServer/RequestTabs/MockResponseTab';
 import ConfirmApiSpecClose from './ConfirmApiSpecClose';
 import { findApiSpecByPathname, hasUnsavedApiSpecChanges } from 'utils/api-specs';
 import { clearApiSpecDraft, saveApiSpecTabDraft } from 'providers/ReduxStore/slices/apiSpec';
+import SaveRequestsModal from 'providers/App/ConfirmAppClose/SaveRequestsModal';
+import Portal from 'ui/Portal';
 import toast from 'react-hot-toast';
 
 const RequestTab = ({ tab, collection, tabIndex, collectionRequestTabs, folderUid, hasOverflow, setHasOverflow, dropdownContainerRef }) => {
@@ -131,6 +134,12 @@ const RequestTab = ({ tab, collection, tabIndex, collectionRequestTabs, folderUi
   };
 
   const handleRightClick = (event) => {
+    // Modals rendered by this tab live in a portal, so their React events still bubble here
+    // even though they are outside the tab's DOM node.
+    if (!event.currentTarget.contains(event.target)) {
+      return;
+    }
+
     event.preventDefault();
     event.stopPropagation();
     menuDropdownRef.current?.show();
@@ -199,7 +208,6 @@ const RequestTab = ({ tab, collection, tabIndex, collectionRequestTabs, folderUi
     'collection-overview',
     'collection-settings',
     'folder-settings',
-    'variables',
     'collection-runner',
     'environment-settings',
     'global-environment-settings',
@@ -260,7 +268,7 @@ const RequestTab = ({ tab, collection, tabIndex, collectionRequestTabs, folderUi
       } else {
         dispatch(closeTabs({ tabUids: [tab.uid] }));
       }
-    } else if (tab.type === 'global-environment-settings') {
+    } else if (tab.type === 'global-environment-settings' || tab.type === 'workspaceEnvironments') {
       if (globalEnvironmentDraft) {
         setShowConfirmGlobalEnvironmentClose(true);
       } else {
@@ -325,13 +333,19 @@ const RequestTab = ({ tab, collection, tabIndex, collectionRequestTabs, folderUi
     return false;
   }, { enabled: isActive, deps: [isActive, tab, item, collection, folder, globalEnvironmentDraft] });
 
-  useKeybinding('newRequest', () => {
+  const openNewRequest = useCallback(() => {
     const target = resolveNewRequestTarget({ tab, item, collection, folder });
     if (target) {
       setNewRequestTarget(target);
     }
+  }, [tab, item, collection, folder]);
+
+  const isNewRequestShortcutEnabled = isActive && !focusedSidebarPath;
+
+  useKeybinding('newRequest', () => {
+    openNewRequest();
     return false;
-  }, { enabled: isActive && !focusedSidebarPath, deps: [isActive, focusedSidebarPath, tab, item, collection, folder] });
+  }, { enabled: isNewRequestShortcutEnabled, deps: [isActive, focusedSidebarPath, tab, item, collection, folder] });
 
   const handleCloseEnvironmentSettings = (event) => {
     if (!collection?.environmentsDraft) {
@@ -393,7 +407,7 @@ const RequestTab = ({ tab, collection, tabIndex, collectionRequestTabs, folderUi
               setShowConfirmCollectionClose(false);
             }}
             onSaveAndClose={() => {
-              dispatch(saveCollectionRoot(collection.uid))
+              dispatch(saveCollectionSettings(collection.uid))
                 .then(() => {
                   dispatch(closeTabs({
                     tabUids: [tab.uid]
@@ -482,7 +496,7 @@ const RequestTab = ({ tab, collection, tabIndex, collectionRequestTabs, folderUi
             }}
           />
         )}
-        {showConfirmGlobalEnvironmentClose && tab.type === 'global-environment-settings' && (
+        {showConfirmGlobalEnvironmentClose && (tab.type === 'global-environment-settings' || tab.type === 'workspaceEnvironments') && (
           <ConfirmCloseEnvironment
             isGlobal={true}
             isDotEnv={globalEnvironmentDraft?.environmentUid?.startsWith('dotenv:')}
@@ -561,9 +575,9 @@ const RequestTab = ({ tab, collection, tabIndex, collectionRequestTabs, folderUi
         ) : tab.type === 'global-environment-settings' ? (
           <SpecialTab handleCloseClick={handleCloseGlobalEnvironmentSettings} handleDoubleClick={() => dispatch(makeTabPermanent({ uid: tab.uid }))} type={tab.type} hasDraft={hasGlobalEnvironmentDraft} />
         ) : tab.type === 'workspaceOverview' ? (
-          <SpecialTab handleCloseClick={null} type={tab.type} />
+          <SpecialTab handleCloseClick={handleCloseClick} type={tab.type} />
         ) : tab.type === 'workspaceEnvironments' ? (
-          <SpecialTab handleCloseClick={null} type={tab.type} hasDraft={hasGlobalEnvironmentDraft} />
+          <SpecialTab handleCloseClick={handleCloseGlobalEnvironmentSettings} type={tab.type} hasDraft={hasGlobalEnvironmentDraft} />
         ) : tab.type === 'mock-server' ? (
           <SpecialTab handleCloseClick={handleCloseClick} handleDoubleClick={() => dispatch(makeTabPermanent({ uid: tab.uid }))} type={tab.type} tabName={tab.tabName} />
         ) : tab.type === 'api-spec' ? (
@@ -619,10 +633,11 @@ const RequestTab = ({ tab, collection, tabIndex, collectionRequestTabs, folderUi
   }
 
   return (
-    <StyledWrapper className="flex items-center justify-between tab-container px-2">
+    <StyledWrapper className="flex items-center justify-between tab-container px-2" onContextMenu={handleRightClick}>
       {showConfirmClose && (
         <ConfirmRequestClose
-          item={item}
+          name={item.name}
+          type="request"
           onCancel={() => setShowConfirmClose(false)}
           onCloseWithoutSave={() => {
             isWS && closeWsConnection(item.uid);
@@ -668,7 +683,7 @@ const RequestTab = ({ tab, collection, tabIndex, collectionRequestTabs, folderUi
       <div
         ref={tabLabelRef}
         className={`flex items-baseline tab-label ${tab.preview ? 'italic' : ''}`}
-        onContextMenu={handleRightClick}
+        data-testid="request-tab-label"
         onDoubleClick={() => dispatch(makeTabPermanent({ uid: tab.uid }))}
         onMouseDown={handleMouseDown}
         onMouseUp={(e) => {
@@ -697,6 +712,9 @@ const RequestTab = ({ tab, collection, tabIndex, collectionRequestTabs, folderUi
           menuDropdownRef={menuDropdownRef}
           tabLabelRef={tabLabelRef}
           tabIndex={tabIndex}
+          isActive={isActive}
+          showNewRequestShortcut={isNewRequestShortcutEnabled}
+          onNewRequest={openNewRequest}
           collectionRequestTabs={collectionRequestTabs}
           collection={collection}
           dispatch={dispatch}
@@ -720,9 +738,10 @@ const RequestTab = ({ tab, collection, tabIndex, collectionRequestTabs, folderUi
   );
 };
 
-function RequestTabMenu({ menuDropdownRef, tabLabelRef, collectionRequestTabs, tabIndex, collection, dispatch, dropdownContainerRef }) {
+function RequestTabMenu({ menuDropdownRef, tabLabelRef, collectionRequestTabs, tabIndex, isActive, showNewRequestShortcut, onNewRequest, collection, dispatch, dropdownContainerRef }) {
   const [showCloneRequestModal, setShowCloneRequestModal] = useState(false);
-  const [showAddNewRequestModal, setShowAddNewRequestModal] = useState(false);
+  const [tabUidsToClose, setTabUidsToClose] = useState([]);
+  const getKeybindingDisplayText = useKeybindingDisplayText();
 
   // Returns the tab-label's position for dropdown positioning.
   // Returns zero-sized rect if element isn't mounted yet (prevents Tippy errors).
@@ -774,45 +793,26 @@ function RequestTabMenu({ menuDropdownRef, tabLabelRef, collectionRequestTabs, t
     } catch (err) { }
   }
 
-  async function handleCloseMultipleTabs(tabs) {
-    const tabUidsToClose = [];
-
-    for (const tab of tabs) {
-      const item = findItemInCollection(collection, tab.uid);
-
-      try {
-        if (tab.type === 'api-spec') {
-          await dispatch(saveApiSpecTabDraft(tab.uid));
-        } else if (item && hasRequestChanges(item)) {
-          await dispatch(saveRequest(item.uid, collection.uid, true));
-        }
-      } catch (err) {
-        continue;
-      }
-
-      if (tab?.uid) {
-        tabUidsToClose.push(tab.uid);
-      }
-    }
-
-    if (tabUidsToClose.length > 0) {
-      dispatch(closeTabs({ tabUids: tabUidsToClose }));
+  function handleCloseMultipleTabs(tabs) {
+    const tabUids = tabs.map((tab) => tab.uid).filter(Boolean);
+    if (tabUids.length > 0) {
+      setTabUidsToClose(tabUids);
     }
   }
 
-  async function handleCloseOtherTabs() {
+  function handleCloseOtherTabs() {
     const otherTabs = collectionRequestTabs.filter((_, index) => index !== tabIndex);
-    await handleCloseMultipleTabs(otherTabs);
+    handleCloseMultipleTabs(otherTabs);
   }
 
-  async function handleCloseTabsToTheLeft() {
+  function handleCloseTabsToTheLeft() {
     const leftTabs = collectionRequestTabs.filter((_, index) => index < tabIndex);
-    await handleCloseMultipleTabs(leftTabs);
+    handleCloseMultipleTabs(leftTabs);
   }
 
-  async function handleCloseTabsToTheRight() {
+  function handleCloseTabsToTheRight() {
     const rightTabs = collectionRequestTabs.filter((_, index) => index > tabIndex);
-    await handleCloseMultipleTabs(rightTabs);
+    handleCloseMultipleTabs(rightTabs);
   }
 
   function handleCloseSavedTabs() {
@@ -822,15 +822,17 @@ function RequestTabMenu({ menuDropdownRef, tabLabelRef, collectionRequestTabs, t
     dispatch(closeTabs({ tabUids: savedTabIds }));
   }
 
-  async function handleCloseAllTabs() {
-    await handleCloseMultipleTabs(collectionRequestTabs);
+  function handleCloseAllTabs() {
+    handleCloseMultipleTabs(collectionRequestTabs);
   }
 
   const menuItems = useMemo(() => [
     {
       id: 'new-request',
       label: 'New Request',
-      onClick: () => setShowAddNewRequestModal(true)
+      // newRequest fires only for the active tab while no sidebar item is focused; otherwise it targets a different folder
+      shortcut: showNewRequestShortcut ? getKeybindingDisplayText('newRequest') : '',
+      onClick: onNewRequest
     },
     {
       id: 'clone-request',
@@ -846,6 +848,8 @@ function RequestTabMenu({ menuDropdownRef, tabLabelRef, collectionRequestTabs, t
     {
       id: 'close',
       label: 'Close',
+      // closeTab only fires for the active tab, so a background tab's hint would close a different tab
+      shortcut: isActive ? getKeybindingDisplayText('closeTab') : '',
       onClick: () => handleCloseTab(currentTabUid)
     },
     {
@@ -874,9 +878,10 @@ function RequestTabMenu({ menuDropdownRef, tabLabelRef, collectionRequestTabs, t
     {
       id: 'close-all',
       label: 'Close All',
+      shortcut: getKeybindingDisplayText('closeAllTabs'),
       onClick: handleCloseAllTabs
     }
-  ], [currentTabUid, currentTabItem, hasOtherTabs, hasLeftTabs, hasRightTabs, collection, collectionRequestTabs, tabIndex, dispatch]);
+  ], [currentTabUid, currentTabItem, hasOtherTabs, hasLeftTabs, hasRightTabs, collection, collectionRequestTabs, tabIndex, isActive, showNewRequestShortcut, onNewRequest, dispatch, getKeybindingDisplayText]);
 
   const menuDropdown = (
     <MenuDropdown
@@ -892,16 +897,22 @@ function RequestTabMenu({ menuDropdownRef, tabLabelRef, collectionRequestTabs, t
 
   return (
     <Fragment>
-      {showAddNewRequestModal && (
-        <NewRequest collectionUid={collection.uid} onClose={() => setShowAddNewRequestModal(false)} />
-      )}
-
       {showCloneRequestModal && (
         <CloneCollectionItem
           item={currentTabItem}
           collectionUid={collection.uid}
           onClose={() => setShowCloneRequestModal(false)}
         />
+      )}
+
+      {tabUidsToClose.length > 0 && (
+        <Portal>
+          <SaveRequestsModal
+            forceCloseTabs={true}
+            tabUidsToClose={tabUidsToClose}
+            onClose={() => setTabUidsToClose([])}
+          />
+        </Portal>
       )}
 
       {menuDropdown}

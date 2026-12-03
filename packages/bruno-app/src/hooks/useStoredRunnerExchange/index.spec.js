@@ -1,6 +1,11 @@
 import { renderHook, waitFor } from '@testing-library/react';
 import useStoredRunnerExchange from './index';
 
+let mockMaxPreviewSizeMB;
+jest.mock('react-redux', () => ({
+  useSelector: (selector) => selector({ app: { preferences: { response: { maxPreviewSizeMB: mockMaxPreviewSizeMB } } } })
+}));
+
 const CHANNEL = 'datastore:runner_responses:get_runner_response';
 
 const REQUEST_SENT = { method: 'GET', url: 'https://example.com/userinfo', headers: {} };
@@ -10,11 +15,12 @@ const RESPONSE_RECEIVED = {
   statusText: 'OK',
   headers: { 'content-type': 'application/json' },
   data: { ok: true },
-  size: 12,
+  dataBuffer: Buffer.from('{"ok":true}').toString('base64'),
+  size: 11,
   duration: 34
 };
 
-const STORED_ROW = { request: JSON.stringify(REQUEST_SENT), response: JSON.stringify(RESPONSE_RECEIVED) };
+const STORED_EXCHANGE = { requestSent: REQUEST_SENT, responseReceived: RESPONSE_RECEIVED };
 
 const settledItem = (overrides = {}) => ({
   uid: 'item-1',
@@ -28,6 +34,7 @@ describe('useStoredRunnerExchange', () => {
   let error;
 
   beforeEach(() => {
+    mockMaxPreviewSizeMB = undefined;
     invoke = jest.fn();
     window.ipcRenderer = { invoke };
     error = jest.spyOn(console, 'error').mockImplementation(() => {});
@@ -38,9 +45,9 @@ describe('useStoredRunnerExchange', () => {
     delete window.ipcRenderer;
   });
 
-  describe('when the row is stored', () => {
+  describe('when the exchange is stored', () => {
     beforeEach(() => {
-      invoke.mockResolvedValue(STORED_ROW);
+      invoke.mockResolvedValue(STORED_EXCHANGE);
     });
 
     it('returns the stored payloads', async () => {
@@ -56,11 +63,18 @@ describe('useStoredRunnerExchange', () => {
 
       await waitFor(() => expect(result.current.responseReceived).toEqual(RESPONSE_RECEIVED));
     });
+
+    it('reads it in a single call', async () => {
+      const { result } = renderHook(() => useStoredRunnerExchange(settledItem()));
+
+      await waitFor(() => expect(result.current.responseReceived).toEqual(RESPONSE_RECEIVED));
+      expect(invoke).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('when no row exists', () => {
     beforeEach(() => {
-      invoke.mockResolvedValue(undefined);
+      invoke.mockResolvedValue(null);
     });
 
     it('falls back to the payloads the runner event put on the item', async () => {
@@ -76,8 +90,8 @@ describe('useStoredRunnerExchange', () => {
       const { result } = renderHook(() => useStoredRunnerExchange(settledItem()));
 
       await waitFor(() => expect(invoke).toHaveBeenCalled());
-      expect(result.current.requestSent).toBeNull();
-      expect(result.current.responseReceived).toBeNull();
+      expect(result.current.requestSent).toBeUndefined();
+      expect(result.current.responseReceived).toBeUndefined();
     });
   });
 
@@ -103,7 +117,7 @@ describe('useStoredRunnerExchange', () => {
   });
 
   it.each(['completed', 'error'])('reads by request uid once the item is %s', async (status) => {
-    invoke.mockResolvedValue(undefined);
+    invoke.mockResolvedValue(null);
 
     renderHook(() => useStoredRunnerExchange(settledItem({ status })));
 
@@ -111,7 +125,7 @@ describe('useStoredRunnerExchange', () => {
   });
 
   it('reads when a running item settles', async () => {
-    invoke.mockResolvedValue(STORED_ROW);
+    invoke.mockResolvedValue(STORED_EXCHANGE);
     const { result, rerender } = renderHook(({ item }) => useStoredRunnerExchange(item), {
       initialProps: { item: settledItem({ status: 'running' }) }
     });
@@ -123,10 +137,24 @@ describe('useStoredRunnerExchange', () => {
     expect(invoke).toHaveBeenCalledTimes(1);
   });
 
-  it('never shows the row of a previous request while the next one loads', async () => {
+  it('reads again when the max preview size changes', async () => {
+    const heldBack = { ...RESPONSE_RECEIVED, data: null, dataBuffer: null, storedRequestUid: 'run-1' };
+    invoke.mockResolvedValueOnce({ requestSent: REQUEST_SENT, responseReceived: heldBack }).mockResolvedValueOnce(STORED_EXCHANGE);
+    mockMaxPreviewSizeMB = 3;
+    const { result, rerender } = renderHook(() => useStoredRunnerExchange(settledItem()));
+    await waitFor(() => expect(result.current.responseReceived).toEqual(heldBack));
+
+    mockMaxPreviewSizeMB = 30;
+    rerender();
+
+    await waitFor(() => expect(result.current.responseReceived).toEqual(RESPONSE_RECEIVED));
+    expect(invoke).toHaveBeenLastCalledWith(CHANNEL, { request_uid: 'run-1', max_preview_size_mb: 30 });
+  });
+
+  it('never shows the exchange of a previous request while the next one loads', async () => {
     let resolveNext;
     invoke
-      .mockResolvedValueOnce(STORED_ROW)
+      .mockResolvedValueOnce(STORED_EXCHANGE)
       .mockImplementationOnce(() => new Promise((resolve) => {
         resolveNext = resolve;
       }));
@@ -137,9 +165,9 @@ describe('useStoredRunnerExchange', () => {
 
     rerender({ item: settledItem({ requestUid: 'run-2' }) });
 
-    expect(result.current.requestSent).toBeNull();
-    expect(result.current.responseReceived).toBeNull();
-    resolveNext(undefined);
+    expect(result.current.requestSent).toBeUndefined();
+    expect(result.current.responseReceived).toBeUndefined();
+    resolveNext(null);
     await waitFor(() => expect(invoke).toHaveBeenLastCalledWith(CHANNEL, { request_uid: 'run-2' }));
   });
 });

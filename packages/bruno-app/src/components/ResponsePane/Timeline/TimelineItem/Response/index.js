@@ -1,3 +1,4 @@
+import { useSelector } from 'react-redux';
 import { useTheme } from 'providers/Theme';
 import { formatSize } from 'utils/common';
 import BodyBlock from '../Common/Body/index';
@@ -43,6 +44,8 @@ const ResponseMeta = ({ code, statusText, duration, size }) => {
 
 const Response = ({ collection, response, item }) => {
   let { status, statusCode, statusText, dataBuffer, headers, data, error, duration, size } = response || {};
+  const maxPreviewSizeMB = useSelector((state) => state.app.preferences.response.maxPreviewSizeMB);
+  const isLoaded = size > maxPreviewSizeMB * 1024 * 1024;
   if (!dataBuffer) {
     dataBuffer = Buffer.from(safeStringifyJSONIfNotString(data))?.toString('base64');
   }
@@ -62,8 +65,9 @@ const Response = ({ collection, response, item }) => {
         dataBuffer={dataBuffer}
         error={error}
         headers={headers}
-        item={item}
+        item={{ ...item, response: { ...response, dataBuffer, status: statusCode ?? status } }}
         type="response"
+        isLoaded={isLoaded}
       />
     </>
   );

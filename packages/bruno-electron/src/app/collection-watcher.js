@@ -32,6 +32,8 @@ const dotEnvWatcher = require('./dotenv-watcher');
 const { checkpoint } = require('../utils/benchmark');
 
 const MAX_FILE_SIZE = 2.5 * 1024 * 1024;
+const WSL_POLLING_INTERVAL_MS = 2000;
+const DEFAULT_POLLING_INTERVAL_MS = 100;
 
 const environmentSecretsStore = new EnvironmentSecretsStore();
 
@@ -890,6 +892,7 @@ class CollectionWatcher {
     const watcher = chokidar.watch(watchPath, {
       ignoreInitial,
       usePolling: isWSLPath(watchPath) || forcePolling ? true : false,
+      interval: isWSLPath(watchPath) ? WSL_POLLING_INTERVAL_MS : DEFAULT_POLLING_INTERVAL_MS,
       ignored: (filepath) => {
         const normalizedPath = normalizeAndResolvePath(filepath);
         const relativePath = path.relative(watchPath, normalizedPath);
@@ -971,6 +974,10 @@ class CollectionWatcher {
 
   hasWatcher(watchPath) {
     return this.watchers[watchPath];
+  }
+
+  getWatchedPaths() {
+    return Object.keys(this.watchers).filter((watchPath) => this.watchers[watchPath]);
   }
 
   removeWatcher(watchPath, win, collectionUid) {
