@@ -1,297 +1,212 @@
-const { exportHtmlReportHandler, hydrateRunnerResultsFromSqlite } = require('../../src/ipc/network/index');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { dialog } = require('electron');
-const fsPromises = require('fs/promises');
-const { generateHtmlReport } = require('@usebruno/common/runner');
-const { getStatements } = require('../../src/services/sqlite');
+const { createDatabase } = require('@usebruno/sqlite');
+const { getFiles, getStatements } = require('../../src/services/sqlite');
+const { readRunnerExchange, storeRunnerExchange } = require('../../src/services/runner-exchange');
+const { exportHtmlReportHandler } = require('../../src/ipc/network/index');
 
 jest.mock('electron', () => ({
-  dialog: {
-    showSaveDialog: jest.fn()
-  },
-  ipcMain: {
-    handle: jest.fn()
-  }
-}));
-
-jest.mock('fs/promises', () => ({
-  writeFile: jest.fn()
-}));
-
-jest.mock('@usebruno/common/runner', () => ({
-  generateHtmlReport: jest.fn().mockReturnValue('<html><body>Report</body></html>'),
-  getRunnerSummary: jest.fn().mockReturnValue({})
+  dialog: { showSaveDialog: jest.fn() },
+  ipcMain: { handle: jest.fn() }
 }));
 
 jest.mock('../../src/services/sqlite', () => ({
-  getStatements: jest.fn()
+  getStatements: jest.fn(),
+  getFiles: jest.fn()
 }));
 
+const eventData = { collectionUid: 'collection-1' };
+const inlineMaxBytes = 64;
+const testResult = { description: 'checks the response', status: 'pass' };
+
+const storeExchange = async ({
+  requestUid,
+  requestSent,
+  body,
+  status = 201,
+  statusText = 'Created',
+  duration = 145,
+  headers = { 'content-type': 'application/json' }
+}) => {
+  expect(await storeRunnerExchange({
+    requestUid,
+    eventData,
+    requestSent,
+    responseReceived: {
+      status,
+      statusText,
+      headers,
+      duration,
+      dataBuffer: Buffer.from(body).toString('base64')
+    }
+  })).toBe(true);
+};
+
+const readReportData = (html) => {
+  expect(html).toContain('<!DOCTYPE html>');
+  const encodedData = html.match(/const rawResults = JSON\.parse\(decodeBase64\('([^']+)'\)\);/)?.[1];
+  return JSON.parse(Buffer.from(encodedData, 'base64').toString('utf8'));
+};
+
 describe('exportHtmlReportHandler', () => {
-  let mainWindowMock;
-  let mockExecute;
+  const mainWindow = {};
+  let tempDir;
+  let reportPath;
+  let opened;
 
   beforeEach(() => {
-    jest.clearAllMocks();
-    mainWindowMock = {};
-    mockExecute = jest.fn();
-    getStatements.mockReturnValue({
-      execute: mockExecute
-    });
+    jest.resetAllMocks();
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bruno-export-report-'));
+    reportPath = path.join(tempDir, 'report.html');
+    opened = createDatabase(':memory:', { filesDir: path.join(tempDir, 'files'), inlineMaxBytes });
+    getStatements.mockReturnValue(opened.statements);
+    getFiles.mockReturnValue(opened.files);
+    dialog.showSaveDialog.mockResolvedValue({ canceled: false, filePath: reportPath });
   });
 
-  it('should return cancelled when user cancels the save dialog', async () => {
-    dialog.showSaveDialog.mockResolvedValueOnce({
-      canceled: true,
-      filePath: null
-    });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    opened.db.close();
+    fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  });
 
-    const result = await exportHtmlReportHandler(mainWindowMock, {
-      runnerResults: [],
-      collectionName: 'My Collection'
-    });
+  const exportReport = async (args) => {
+    await expect(exportHtmlReportHandler(mainWindow, args)).resolves.toEqual({ success: true, filePath: reportPath });
+    return readReportData(fs.readFileSync(reportPath, 'utf8'));
+  };
 
-    expect(dialog.showSaveDialog).toHaveBeenCalledWith(mainWindowMock, expect.objectContaining({
+  it('returns cancelled without writing a report when the user cancels the save dialog', async () => {
+    dialog.showSaveDialog.mockResolvedValueOnce({ canceled: true, filePath: null });
+
+    const result = await exportHtmlReportHandler(mainWindow, { runnerResults: [], collectionName: 'My Collection' });
+
+    expect(dialog.showSaveDialog).toHaveBeenCalledWith(mainWindow, expect.objectContaining({
       title: 'Export HTML Report',
       defaultPath: 'My Collection-report.html',
       filters: [{ name: 'HTML Files', extensions: ['html'] }]
     }));
-    expect(fsPromises.writeFile).not.toHaveBeenCalled();
+    expect(fs.existsSync(reportPath)).toBe(false);
     expect(result).toEqual({ success: false, cancelled: true });
   });
 
-  it('should generate report and write to file when user chooses a path', async () => {
-    dialog.showSaveDialog.mockResolvedValueOnce({
-      canceled: false,
-      filePath: '/path/to/save/report.html'
-    });
-    fsPromises.writeFile.mockResolvedValueOnce();
-
-    const mockRunnerResults = [
-      {
-        iterationIndex: 0,
-        results: [],
-        summary: {}
-      }
-    ];
-
-    const result = await exportHtmlReportHandler(mainWindowMock, {
-      runnerResults: mockRunnerResults,
-      collectionName: 'Test Coll',
+  it('writes the generated HTML to the selected path with run metadata', async () => {
+    const report = await exportReport({
+      runnerResults: [],
+      collectionName: 'Test Collection',
       environmentName: 'Production',
       runCompletionTime: '2026-10-01T12:00:00.000Z'
     });
 
-    expect(generateHtmlReport).toHaveBeenCalledWith({
-      runnerResults: mockRunnerResults,
+    expect(report).toMatchObject({
+      results: [],
       version: 'Bruno Plus',
       environment: 'Production',
       runCompletionTime: '2026-10-01T12:00:00.000Z'
     });
-    expect(fsPromises.writeFile).toHaveBeenCalledWith(
-      '/path/to/save/report.html',
-      '<html><body>Report</body></html>',
-      'utf-8'
-    );
-    expect(result).toEqual({ success: true, filePath: '/path/to/save/report.html' });
   });
 
-  it('should hydrate request and response from SQLite for matching requestUid', async () => {
-    dialog.showSaveDialog.mockResolvedValueOnce({
-      canceled: false,
-      filePath: '/path/to/save/report.html'
-    });
-    fsPromises.writeFile.mockResolvedValueOnce();
-
-    mockExecute.mockReturnValueOnce([
-      {
-        request_uid: 'req-123',
-        request: JSON.stringify({
-          method: 'POST',
-          url: 'https://api.example.com/items',
-          headers: { 'content-type': 'application/json' },
-          data: { name: 'New Item' }
-        }),
-        response: JSON.stringify({
-          status: 201,
-          statusText: 'Created',
-          headers: { 'content-type': 'application/json' },
-          data: { id: 1, name: 'New Item' },
-          responseTime: 145
-        })
-      }
-    ]);
-
-    const mockRunnerResults = [
-      {
-        iterationIndex: 0,
-        results: [
-          {
-            requestUid: 'req-123',
-            name: 'Create Item',
-            status: 'pass'
-          }
-        ]
-      }
-    ];
-
-    await exportHtmlReportHandler(mainWindowMock, {
-      collectionUid: 'coll-1',
-      runnerResults: mockRunnerResults,
-      collectionName: 'Test Coll'
-    });
-
-    expect(mockExecute).toHaveBeenCalledWith('get_runner_responses_for_collection', { collection_uid: 'coll-1' });
-
-    const calledRunnerResults = generateHtmlReport.mock.calls[0][0].runnerResults;
-    const hydratedItem = calledRunnerResults[0].results[0];
-
-    expect(hydratedItem.request).toEqual({
+  it('includes HTTP details from inline and disk-backed exchanges in the generated HTML', async () => {
+    const requestSent = {
       method: 'POST',
-      url: 'https://api.example.com/items',
-      headers: { 'content-type': 'application/json' },
+      url: 'https://example.test/items?limit=2&sort=name',
+      headers: { 'content-type': 'application/json', 'x-request-id': 'request-1' },
       data: { name: 'New Item' }
+    };
+    const responseHeaders = { 'content-type': 'application/json', 'x-response-id': 'response-1' };
+    const inlineBody = { id: 1, name: 'New Item' };
+    const diskBody = { id: 2, name: 'x'.repeat(inlineMaxBytes) };
+    await storeExchange({ requestUid: 'inline-1', requestSent, body: JSON.stringify(inlineBody), headers: responseHeaders });
+    await storeExchange({ requestUid: 'disk-1', requestSent, body: JSON.stringify(diskBody) });
+
+    expect(opened.statements.execute('get_runner_response', { request_uid: 'inline-1' }).body_data).not.toBeNull();
+    expect(opened.statements.execute('get_runner_response', { request_uid: 'disk-1' }).body_data).toBeNull();
+
+    const report = await exportReport({
+      runnerResults: [
+        { iterationIndex: 0, results: [{ requestUid: 'inline-1', name: 'Create Item', status: 'pass', testResults: [testResult] }] },
+        { iterationIndex: 1, results: [{ requestUid: 'disk-1', name: 'Create Item', status: 'pass' }] }
+      ]
     });
-    expect(hydratedItem.response).toEqual({
-      status: 201,
-      statusText: 'Created',
-      headers: { 'content-type': 'application/json' },
-      data: { id: 1, name: 'New Item' },
-      responseTime: 145
+
+    expect(report.results.map(({ iterationIndex }) => iterationIndex)).toEqual([0, 1]);
+    expect(report.results[0].results[0]).toMatchObject({
+      request: requestSent,
+      response: { status: 201, statusText: 'Created', headers: responseHeaders, data: inlineBody, responseTime: 145 },
+      testResults: [testResult],
+      runDuration: 0.145
     });
+    expect(report.results[1].results[0].response.data).toEqual(diskBody);
   });
 
-  it('should truncate response body when size exceeds threshold and truncation is enabled', async () => {
-    dialog.showSaveDialog.mockResolvedValueOnce({
-      canceled: false,
-      filePath: '/path/to/save/report.html'
-    });
-    fsPromises.writeFile.mockResolvedValueOnce();
-
-    const largeData = 'x'.repeat(2500); // 2.5 KB
-
-    mockExecute.mockReturnValueOnce([
-      {
-        request_uid: 'req-big',
-        request: JSON.stringify({ method: 'GET', url: 'https://api.example.com/big' }),
-        response: JSON.stringify({
-          status: 200,
-          statusText: 'OK',
-          data: largeData,
-          responseTime: 80
-        })
-      }
-    ]);
-
-    const mockRunnerResults = [
-      {
-        iterationIndex: 0,
-        results: [
-          {
-            requestUid: 'req-big',
-            name: 'Big Response'
-          }
-        ]
-      }
-    ];
-
-    await exportHtmlReportHandler(mainWindowMock, {
-      collectionUid: 'coll-1',
-      runnerResults: mockRunnerResults,
-      options: {
-        truncateLargeResponses: true,
-        maxResponseSizeKb: 1 // 1 KB threshold
-      }
+  it('truncates a stored response to 1024 KB by default and includes its original size', async () => {
+    const maxBytes = 1024 * 1024;
+    const prefix = 'x'.repeat(maxBytes);
+    await storeExchange({
+      requestUid: 'large',
+      body: prefix + 'x'.repeat(512),
+      headers: { 'content-type': 'text/plain' }
     });
 
-    const calledRunnerResults = generateHtmlReport.mock.calls[0][0].runnerResults;
-    const hydratedItem = calledRunnerResults[0].results[0];
+    const report = await exportReport({ runnerResults: [{ requestUid: 'large' }] });
+    const body = report.results[0].results[0].response.data;
 
-    expect(hydratedItem.response.data).toContain('... [Response body truncated - showing first 1 KB of 2.4 KB]');
-    expect(hydratedItem.response.data.length).toBeLessThan(largeData.length);
+    expect(body).toBe(prefix + '\n\n... [Response body truncated - showing first 1024 KB of 1024.5 KB]');
   });
 
-  it('should not truncate response body when truncation is disabled', async () => {
-    dialog.showSaveDialog.mockResolvedValueOnce({
-      canceled: false,
-      filePath: '/path/to/save/report.html'
-    });
-    fsPromises.writeFile.mockResolvedValueOnce();
-
-    const largeData = 'x'.repeat(2500);
-
-    mockExecute.mockReturnValueOnce([
-      {
-        request_uid: 'req-big',
-        request: JSON.stringify({ method: 'GET', url: 'https://api.example.com/big' }),
-        response: JSON.stringify({
-          status: 200,
-          statusText: 'OK',
-          data: largeData,
-          responseTime: 80
-        })
-      }
-    ]);
-
-    const mockRunnerResults = [
-      {
-        iterationIndex: 0,
-        results: [
-          {
-            requestUid: 'req-big',
-            name: 'Big Response'
-          }
-        ]
-      }
-    ];
-
-    await exportHtmlReportHandler(mainWindowMock, {
-      collectionUid: 'coll-1',
-      runnerResults: mockRunnerResults,
-      options: {
-        truncateLargeResponses: false,
-        maxResponseSizeKb: 1
-      }
+  it('applies an explicit byte limit without splitting a multibyte character', async () => {
+    const prefix = 'x'.repeat(1023);
+    await storeExchange({
+      requestUid: 'large',
+      body: prefix + '\u{1F680}' + 'x'.repeat(1024),
+      headers: { 'content-type': 'text/plain' }
     });
 
-    const calledRunnerResults = generateHtmlReport.mock.calls[0][0].runnerResults;
-    const hydratedItem = calledRunnerResults[0].results[0];
+    const report = await exportReport({
+      runnerResults: [{ requestUid: 'large' }],
+      options: { truncateLargeResponses: true, maxResponseSizeKb: 1 }
+    });
 
-    expect(hydratedItem.response.data).toEqual(largeData);
+    expect(report.results[0].results[0].response.data).toBe(prefix + '\n\n... [Response body truncated - showing first 1 KB of 2.0 KB]');
   });
 
-  it('should fallback gracefully when SQLite throws or returns no match', async () => {
-    dialog.showSaveDialog.mockResolvedValueOnce({
-      canceled: false,
-      filePath: '/path/to/save/report.html'
-    });
-    fsPromises.writeFile.mockResolvedValueOnce();
-
-    mockExecute.mockImplementationOnce(() => {
-      throw new Error('Database locked');
+  it('exports the full stored response with truncation off when the preview is download-only', async () => {
+    const body = 'x'.repeat(1024 * 1024) + '--- full response ends here ---';
+    await storeExchange({ requestUid: 'large', body, headers: { 'content-type': 'text/plain' } });
+    expect((await readRunnerExchange('large', 1)).responseReceived).toMatchObject({
+      data: null,
+      storedRequestUid: 'large'
     });
 
-    const mockRunnerResults = [
-      {
-        iterationIndex: 0,
-        results: [
-          {
-            requestUid: 'req-fallback',
-            request: { method: 'GET', url: 'https://fallback.com', headers: {}, data: null },
-            response: { status: 200, statusText: 'OK', headers: {}, data: 'fallback data', responseTime: 50 }
-          }
-        ]
-      }
-    ];
-
-    await exportHtmlReportHandler(mainWindowMock, {
-      collectionUid: 'coll-1',
-      runnerResults: mockRunnerResults
+    const report = await exportReport({
+      runnerResults: [{ requestUid: 'large' }],
+      options: { truncateLargeResponses: false, maxResponseSizeKb: 1 }
     });
 
-    const calledRunnerResults = generateHtmlReport.mock.calls[0][0].runnerResults;
-    const hydratedItem = calledRunnerResults[0].results[0];
+    expect(report.results[0].results[0].response.data).toBe(body);
+  });
 
-    expect(hydratedItem.request.url).toBe('https://fallback.com');
-    expect(hydratedItem.response.data).toBe('fallback data');
+  it('retains available result fields and diagnostics when an exchange was not stored', async () => {
+    const skipped = { requestUid: 'missing', status: 'skipped', skipReason: 'bail', error: 'Skipped after a failure' };
+    const failed = { requestUid: 'error', status: 'error', error: 'Request failed', response: { status: 503, data: 'Unavailable' } };
+
+    const report = await exportReport({ runnerResults: [skipped, failed] });
+
+    expect(report.results[0].results).toMatchObject([skipped, failed]);
+    expect(report.results[0].summary).toMatchObject({ skippedRequests: 1, errorRequests: 1 });
+  });
+
+  it('writes fallback data when storage fails to read an exchange', async () => {
+    getStatements.mockReturnValueOnce({ execute: () => { throw new Error('Database locked'); } });
+    const warning = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const request = { method: 'GET', url: 'https://example.test/fallback' };
+
+    const report = await exportReport({
+      runnerResults: [{ requestUid: 'missing', request, response: { status: 200, data: 'Fallback data' } }]
+    });
+
+    expect(report.results[0].results[0]).toMatchObject({ request, response: { status: 200, data: 'Fallback data' } });
+    expect(warning).toHaveBeenCalled();
   });
 });

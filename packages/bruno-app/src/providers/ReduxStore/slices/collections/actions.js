@@ -4260,7 +4260,6 @@ export const exportHtmlReport = (collectionUid, options = {}) => async (dispatch
   try {
     const { ipcRenderer } = window;
     const result = await ipcRenderer.invoke('renderer:export-html-report', {
-      collectionUid,
       options,
       runnerResults: [{
         iterationIndex: 0,

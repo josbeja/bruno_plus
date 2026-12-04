@@ -24,9 +24,6 @@ LEFT JOIN files AS response_file ON response_file.id = runner_responses.response
 LEFT JOIN files AS body_file ON body_file.id = runner_responses.body_file_id
 WHERE runner_responses.request_uid = @request_uid;
 
--- name: get_runner_responses_for_collection :many
-SELECT request_uid, request, response FROM runner_responses WHERE collection_uid = @collection_uid;
-
 -- name: delete_runner_responses_for_collection :exec
 DELETE FROM runner_responses WHERE collection_uid = @collection_uid;
 

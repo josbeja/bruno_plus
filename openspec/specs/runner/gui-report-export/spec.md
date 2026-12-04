@@ -46,12 +46,16 @@ The exported HTML file SHALL be a self-contained, standalone HTML document gener
 - **WHEN** the user exports a report after running a collection with 3 requests, 2 passing tests and 1 failing assertion
 - **THEN** the HTML file contains all 3 request results with their status codes, the 2 passing tests, and the 1 failing assertion with its error message
 
+#### Scenario: Report includes details from stored exchanges
+- **WHEN** the user exports a completed run whose HTTP exchanges have been saved to the Runner's current local store
+- **THEN** the HTML contains the method, full URL including query parameters, request headers and body, response status and text, response headers and body, and response time for each stored exchange, subject to the report's response-body truncation setting
+
 #### Scenario: Report is self-contained
 - **WHEN** the exported HTML file is opened in a browser without network access
 - **THEN** the report renders correctly (all CSS/JS is inline, no external dependencies)
 
 ### Requirement: Response body truncation
-The system SHALL truncate response bodies exceeding the configured maximum size threshold when truncation is enabled in the export options.
+The system SHALL truncate response bodies exceeding the configured maximum size threshold when truncation is enabled in the export options. The export setting SHALL govern the report independently of the Runner's response preview limit.
 
 #### Scenario: Truncation applied to oversized response body
 - **WHEN** a request has a response body larger than the configured maximum size threshold and truncation is enabled
@@ -60,6 +64,11 @@ The system SHALL truncate response bodies exceeding the configured maximum size 
 #### Scenario: Truncation disabled
 - **WHEN** truncation is disabled in the export options
 - **THEN** the entire response body is included in the exported report regardless of size
+
+#### Scenario: Export uses its own limit for a download-only preview
+- **WHEN** a response exceeds the Runner's preview limit and the user exports the report
+- **THEN** the Runner retains its download-only preview behavior
+- **AND** the HTML includes the response body according to the export setting, showing the entire body when truncation is disabled or applying the configured export limit when enabled
 
 ### Requirement: Export success feedback
 The system SHALL display a success toast notification after the report file is written.

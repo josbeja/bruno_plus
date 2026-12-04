@@ -68,11 +68,11 @@ const getBodySize = (row) => {
   return getFiles().stat(row.body_file_id)?.size ?? 0;
 };
 
-const readRunnerExchange = async (requestUid, maxPreviewSizeMB) => {
+const readStoredRunnerExchange = async (requestUid, { maxPreviewSizeMB = Infinity, includeDataBuffer = false } = {}) => {
   const row = getStatements().execute('get_runner_response', { request_uid: requestUid });
   if (!row) return null;
 
-  const isDownloadOnly = getBodySize(row) > maxPreviewSizeMB * 1024 * 1024;
+  const isDownloadOnly = maxPreviewSizeMB !== Infinity && getBodySize(row) > maxPreviewSizeMB * 1024 * 1024;
   const [request, response, body] = await Promise.all([
     readPayload(row.request_file_id, row.request_data),
     readPayload(row.response_file_id, row.response_data),
@@ -87,12 +87,21 @@ const readRunnerExchange = async (requestUid, maxPreviewSizeMB) => {
     } else {
       const dataBuffer = body ? Buffer.from(body) : Buffer.alloc(0);
       const { data } = parseDataFromResponse({ data: dataBuffer, headers: rest.headers || {} }, disableParsingResponseJson);
-      responseReceived = { ...rest, data, dataBuffer: dataBuffer.toString('base64') };
+      responseReceived = {
+        ...rest,
+        data,
+        ...(includeDataBuffer ? { dataBuffer: dataBuffer.toString('base64') } : {})
+      };
     }
   }
 
   return { requestSent: readJson(request), responseReceived };
 };
+
+const readRunnerExchange = (requestUid, maxPreviewSizeMB) =>
+  readStoredRunnerExchange(requestUid, { maxPreviewSizeMB, includeDataBuffer: true });
+
+const readRunnerExchangeForExport = (requestUid) => readStoredRunnerExchange(requestUid);
 
 const saveRunnerResponseBody = async (requestUid, filePath) => {
   const row = getStatements().execute('get_runner_response', { request_uid: requestUid });
@@ -128,6 +137,7 @@ const clearAllRunnerResponses = () =>
 module.exports = {
   storeRunnerExchange,
   readRunnerExchange,
+  readRunnerExchangeForExport,
   saveRunnerResponseBody,
   clearRunnerResponses,
   clearAllRunnerResponses

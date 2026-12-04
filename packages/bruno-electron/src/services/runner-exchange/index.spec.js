@@ -40,6 +40,7 @@ describe('runner-exchange service', () => {
   let opened;
   let filesDir;
   let readRunnerExchange;
+  let readRunnerExchangeForExport;
   let storeRunnerExchange;
   let saveRunnerResponseBody;
   let clearRunnerResponses;
@@ -65,7 +66,7 @@ describe('runner-exchange service', () => {
     opened = createDatabase(':memory:', { filesDir, inlineMaxBytes: INLINE_MAX });
     getStatements.mockReturnValue(opened.statements);
     getFiles.mockReturnValue(opened.files);
-    ({ readRunnerExchange, storeRunnerExchange, saveRunnerResponseBody, clearRunnerResponses, clearAllRunnerResponses } = require('./index'));
+    ({ readRunnerExchange, readRunnerExchangeForExport, storeRunnerExchange, saveRunnerResponseBody, clearRunnerResponses, clearAllRunnerResponses } = require('./index'));
   });
 
   afterEach(() => {
@@ -145,6 +146,28 @@ describe('runner-exchange service', () => {
     const exchange = await roundTrip({ responseReceived });
 
     expect(exchange.responseReceived).toEqual(responseReceived);
+  });
+
+  it.each([
+    ['inline', '{"ok":true}'],
+    ['disk-backed', JSON.stringify({ text: 'x'.repeat(INLINE_MAX + 1) })],
+    ['empty', '']
+  ])('reads a %s response body for export without duplicating its bytes as base64', async (_, body) => {
+    const responseReceived = responseWithBody(body);
+    await storeRunnerExchange({ requestUid: 'export-1', eventData: EVENT_DATA, requestSent: REQUEST_SENT, responseReceived });
+
+    const stored = opened.statements.execute('get_runner_response', { request_uid: 'export-1' });
+    expect(stored.body_data === null).toBe(body.length === 0 || body.length > INLINE_MAX);
+    expect(stored.body_file_id === null).toBe(body.length === 0);
+
+    const exchange = await readRunnerExchangeForExport('export-1');
+    expect(exchange.requestSent).toEqual(REQUEST_SENT);
+    expect(exchange.responseReceived).toEqual(expect.objectContaining({
+      data: responseReceived.data,
+      duration: responseReceived.duration,
+      status: responseReceived.status
+    }));
+    expect(exchange.responseReceived).not.toHaveProperty('dataBuffer');
   });
 
   describe('by body size', () => {
